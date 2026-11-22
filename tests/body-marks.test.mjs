@@ -2,6 +2,8 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {
   buildMarkState,
+  highlightMarkKeys,
+  highlightTargets,
   itemsOnSpot,
   keysForItem,
   markKey,
@@ -25,6 +27,48 @@ test("旧数据没有侧别时，可侧化目标左右两键都标；腰颈仍�
   assert.deepEqual(keysForItem({ targetId: "knee" }), ["knee:left", "knee:right"])
   assert.deepEqual(keysForItem({ targetId: "lumbar", side: "left" }), ["lumbar:mid"])
   assert.deepEqual(keysForItem({ targetId: "neck", side: null }), ["neck:mid"])
+})
+
+test("highlightTargets 只读这项已有的 linkedTargets，没有关联就是空", () => {
+  assert.deepEqual(highlightTargets({ targetId: "quad", side: "left", technique: "massage" }), [])
+  assert.deepEqual(highlightTargets({ targetId: "quad", side: "left", linkedTargets: [] }), [])
+  assert.deepEqual(highlightTargets(null), [])
+  assert.deepEqual(
+    highlightTargets({
+      targetId: "infraspinatus",
+      side: "left",
+      linkedTargets: [
+        { targetId: "infraspinatus", side: "left" },
+        { targetId: "shoulder", side: "left" },
+        { targetId: "infraspinatus", side: "left" },
+        { targetId: "", side: "left" },
+        null,
+      ],
+    }),
+    [
+      { targetId: "infraspinatus", side: "left" },
+      { targetId: "shoulder", side: "left" },
+    ],
+  )
+  // 主目标不在关联数组里时，不因为是主目标就被突出。
+  assert.deepEqual(
+    highlightTargets({
+      targetId: "quad",
+      side: "right",
+      linkedTargets: [{ targetId: "hamstring", side: "right" }],
+    }),
+    [{ targetId: "hamstring", side: "right" }],
+  )
+})
+
+test("highlightMarkKeys 空列表不上色；缺侧别左右都算，腰颈落 mid", () => {
+  assert.equal(highlightMarkKeys(null).size, 0)
+  assert.equal(highlightMarkKeys([]).size, 0)
+  assert.deepEqual([...highlightMarkKeys(highlightTargets({ linkedTargets: [{ targetId: "glute" }] }))].sort(), [
+    "glute:left",
+    "glute:right",
+  ])
+  assert.deepEqual([...highlightMarkKeys([{ targetId: "neck", side: "left" }])], ["neck:mid"])
 })
 
 test("linkedTargets 一并生成键，主目标在前且不重复", () => {

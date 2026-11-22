@@ -352,6 +352,37 @@ function sanitizeGenericParameters(input) {
   return cleaned
 }
 
+// 用户手改参数的严格校验：超出 schema 范围直接列出问题，不静默钳到另一个值。
+// 只检查 input 里出现的字段；导入/旧数据清洗仍走下面的宽容钳制，两条路径分开。
+export function equipmentParameterProblems(typeId, input) {
+  const type = equipmentTypeById(typeId)
+  if (!type || !input || typeof input !== "object" || Array.isArray(input)) return []
+  const problems = []
+  for (const field of type.parameterSchema) {
+    if (!Object.prototype.hasOwnProperty.call(input, field.key)) continue
+    const value = input[field.key]
+    if (value === undefined || value === null || value === "") {
+      problems.push(`「${field.label}」不能为空`)
+      continue
+    }
+    if (field.type === "number") {
+      const number = Number(value)
+      if (!Number.isFinite(number)) {
+        problems.push(`「${field.label}」要填数字`)
+        continue
+      }
+      const min = Number.isFinite(field.min) ? field.min : -Infinity
+      const max = Number.isFinite(field.max) ? field.max : Infinity
+      if (number < min || number > max) {
+        problems.push(`「${field.label}」要在 ${min}–${max}${field.unit ? ` ${field.unit}` : ""} 之间`)
+      }
+    } else if (field.type === "select") {
+      if (!optionValues(field).includes(String(value))) problems.push(`「${field.label}」的选项不对`)
+    }
+  }
+  return problems
+}
+
 // 已知设备按 schema 补默认值、钳数值、丢弃非法枚举；未知/旧设备只保留安全标量。
 export function sanitizeEquipmentParameters(typeId, input) {
   const type = equipmentTypeById(typeId)

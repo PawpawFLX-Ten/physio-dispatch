@@ -7,6 +7,16 @@ const numberOf = (value) => Number(value) || digits[value] || 0
 const ordinal = /第([0-9]+|[一二两三四五六七八九十])(?:项|步|个)/
 const splitClauses = (text) => text.split(/[，,。；;\n]+|然后|接着/).map((part) => part.trim()).filter(Boolean)
 
+// 「股四头肌交给小李」是改派现有项，不是新增一条。
+// 判据：去掉「派给/交给/给＋人名」之后，剩下的话里没有任何手法/剂量/方向/改动词，
+// 才算纯改派；一旦还说了按摩、分钟这类工作内容，就按正常加项走。
+function isPureReassign(clause, person) {
+  if (!person) return false
+  let rest = clause
+  for (const prefix of ["派给", "交给", "给"]) rest = rest.split(`${prefix}${person.name}`).join(" ")
+  return !/分钟|小时|刻钟|组|次|按摩|揉|松解|放松|牵伸|拉伸|器械|训练|只做|先做|再做|加上|新增|移到|改成|改为|调整/.test(rest)
+}
+
 function selectedIndexes(text, items, options, issues) {
   const index = text.match(ordinal)
   if (index) {
@@ -84,6 +94,22 @@ export function buildOrderDraft(text, context = {}) {
     const removing = /不做|不要做|别做|跳过|去掉|删除/.test(clause)
     const editing = /改成|改为|改到|移到|调整|不对/.test(clause)
     const indexed = ordinal.test(clause) || /最后一(?:项|步|个)/.test(clause)
+    // 纯改派：目标在单上就改派现有项；目标不在单上时阻断，绝不猜成新增。
+    if (isPureReassign(clause, person) && !removing && !editing && !indexed) {
+      const indexes = selectedIndexes(clause, items, options, issues)
+      if (indexes.length) {
+        for (const at of indexes) {
+          items[at].assigneeId = person.id
+          items[at].provenance = "本次口述改动"
+        }
+        changes.push(indexes.length === 1
+          ? `改派 ${targetTitle(items[indexes[0]].targetId, items[indexes[0]].side)} 给 ${person.name}`
+          : `改派 ${indexes.length} 项给 ${person.name}`)
+        continue
+      }
+      issues.push(`单上没有这一项，没法改派：${clause}。要新增请在预览清单里核对，或进病人页加项`)
+      continue
+    }
     if (removing || editing || indexed) {
       if (staffMatches.length > 1) issues.push("同一步骤出现多个执行者，请只指定一人")
       if (removing) {
@@ -93,8 +119,8 @@ export function buildOrderDraft(text, context = {}) {
       }
       const indexes = selectedIndexes(clause, items, options, issues)
       if (!indexes.length) {
-        if (removing && !indexed) changes.push(`已排除：${clause}`)
-        else issues.push(`没有找到要改的项：${clause}`)
+        // 删除找不到目标必须阻断：清单没变就不能显示“已排除”。
+        issues.push(`没有找到要${removing ? "去掉" : "改"}的项：${clause}`)
         continue
       }
       if (indexes.some((at) => items[at].done || items[at].startedAt)) {

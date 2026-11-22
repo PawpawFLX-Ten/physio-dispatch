@@ -33,34 +33,68 @@ const REQUEST_TIMEOUT_MS = 10_000
 const EXPORT_TIMEOUT_MS = 60_000
 const IMPORT_TIMEOUT_MS = 120_000
 
+// 计时器要一直看护到响应体读完：只等响应头的话，体读到一半停住按钮会永久等待。
+async function readJsonBody(response) {
+  let text
+  try {
+    text = await response.text()
+  } catch {
+    throw new Error("网络中断，数据没传完")
+  }
+  try {
+    return JSON.parse(text)
+  } catch {
+    // HTTP 200 但内容损坏不是成功：返回空对象会让按钮假报“已保存”。
+    throw new Error("服务器返回的数据不完整，请重试")
+  }
+}
+
 async function request(path, { method = "GET", body, timeout = REQUEST_TIMEOUT_MS } = {}) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeout)
-  let response
   try {
-    response = await fetch(path, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: body ? JSON.stringify({ ...body, deviceId: getDeviceId() }) : undefined,
-      signal: controller.signal,
-    })
-  } catch {
-    throw new Error("网络不通，稍后再试")
+    let response
+    try {
+      response = await fetch(path, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: body ? JSON.stringify({ ...body, deviceId: getDeviceId() }) : undefined,
+        signal: controller.signal,
+      })
+    } catch (err) {
+      if (err?.name === "AbortError") throw new Error("网络太慢或已断开，稍后再试")
+      throw new Error("网络不通，稍后再试")
+    }
+    const data = await readJsonBody(response)
+    if (!response.ok) {
+      handleAuthLoss(response.status)
+      const error = new Error(data?.error || "未能保存")
+      error.status = response.status
+      throw error
+    }
+    return data
   } finally {
     clearTimeout(timer)
   }
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) {
-    const error = new Error(data.error || "未能保存")
-    error.status = response.status
-    throw error
-  }
-  return data
 }
 
 function withDevice(path) {
   const mark = path.includes("?") ? "&" : "?"
   return `${path}${mark}deviceId=${encodeURIComponent(getDeviceId())}`
+}
+
+// 云端 401（口令/Access 会话过期）统一进登录恢复：刷新页面回到登录，
+// 不让界面停在「正在重连」或反复报错里。局域网的 401 是「先选身份」的正常流程，不刷新。
+let cloudSession = false
+let loginRecovering = false
+export function noteSession(snapshot) {
+  cloudSession = snapshot?.hosting === "cloudflare"
+}
+
+function handleAuthLoss(status) {
+  if (status !== 401 || !cloudSession || loginRecovering) return
+  loginRecovering = true
+  window.location.reload()
 }
 
 export const api = {
@@ -117,6 +151,11 @@ export const api = {
       method: "PATCH",
       body: { patch, ...(expectedVersion != null ? { expectedVersion } : {}) },
     }),
+  setTodayMark: (id, mark, expectedVersion) =>
+    request(`/api/entries/${id}/today-mark`, {
+      method: "POST",
+      body: { ...mark, ...(expectedVersion != null ? { expectedVersion } : {}) },
+    }),
   removeItem: (id, itemId, expectedVersion) =>
     request(withDevice(`/api/entries/${id}/items/${itemId}`), {
       method: "DELETE",
@@ -159,21 +198,25 @@ export const api = {
   exportClinic: async () => {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), EXPORT_TIMEOUT_MS)
-    let response
     try {
-      response = await fetch(withDevice("/api/data/export"), { signal: controller.signal })
-    } catch {
-      throw new Error("网络不通，稍后再试")
+      let response
+      try {
+        response = await fetch(withDevice("/api/data/export"), { signal: controller.signal })
+      } catch (err) {
+        if (err?.name === "AbortError") throw new Error("导出超时，请重试")
+        throw new Error("网络不通，稍后再试")
+      }
+      const data = await readJsonBody(response)
+      if (!response.ok) {
+        handleAuthLoss(response.status)
+        const error = new Error(data?.error || "导不出")
+        error.status = response.status
+        throw error
+      }
+      return data
     } finally {
       clearTimeout(timer)
     }
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}))
-      const error = new Error(data.error || "导不出")
-      error.status = response.status
-      throw error
-    }
-    return response.json()
   },
   // deviceId 也在 URL 上带一份：服务端解析大请求体之前就先认身份。
   importClinic: (data) =>

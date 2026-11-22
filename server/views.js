@@ -10,6 +10,7 @@ import {
   exerciseTemplateName,
 } from "../shared/equipment.js"
 import { mergedPairings } from "../shared/pairings.js"
+import { findTodayMark, sanitizeTodayMarks, todayMarkLine } from "../shared/today-marks.js"
 import { entryVersion, fail, todayKey, workSignature } from "./helpers.js"
 
 export const viewMethods = {
@@ -159,6 +160,7 @@ export const viewMethods = {
     let order = 0
     for (const entry of this.todayRecord().entries || []) {
       const patient = this.state.patients.find((item) => item.id === entry.patientId)
+      const marks = sanitizeTodayMarks(entry.todayMarks, this.authMode)
       for (const item of entry.items || []) {
         order += 1
         if (!patient) continue
@@ -169,6 +171,8 @@ export const viewMethods = {
         const linkedTargets = Array.isArray(item.linkedTargets) ? structuredClone(item.linkedTargets) : []
         tasks.push({
           ...this.executionState(entry, item),
+          // 完成撞单自动重试前用这个比内容：别人改过剂量/手法就不再盲目替用户完成。
+          workSig: workSignature(item),
           position: item.position || "",
           instructions: item.instructions || "",
           caution: item.caution || "",
@@ -185,6 +189,7 @@ export const viewMethods = {
           order,
           targetId: item.targetId,
           targetTitle: targetTitle(item.targetId, item.side || null),
+          todayLine: todayMarkLine(findTodayMark(marks, item.targetId, item.side)),
           side: item.side || null,
           technique: item.technique,
           direction: item.direction,
@@ -238,6 +243,9 @@ export const viewMethods = {
       mineDone: mine.filter((item) => item.done).length,
       mineNextId: mineNext?.id || null,
       mineNextName: mineNext ? targetTitle(mineNext.targetId, mineNext.side || null) : "",
+      mineNextSig: mineNext ? workSignature(mineNext) : null,
+      // 吩咐面板换人时按这张单自己的顺序设置初始化，不悄悄把并行单改成顺序执行。
+      sequential: Boolean(entry.sequential),
       equipmentCount: entry.items.filter((item) => item.technique === "equipment" || item.equipmentTypeId).length,
       // 来过几天就是第几次：直接从索引数，不用任何人手工记疗程次数。
       visitCount: this.visitCountOf(patient.id),
@@ -504,7 +512,8 @@ export const viewMethods = {
         // 离开时问不问「记回病症」：改过、且这轮还没答过才问。
         leaveAsk: this.diverged(entry) && !entry.divergedAcked,
         version: entryVersion(entry),
-        items: entry.items.map((item) => ({ ...this.presentItem(item), ...this.executionState(entry, item) })),
+        todayMarks: sanitizeTodayMarks(entry.todayMarks, this.authMode),
+        items: entry.items.map((item) => ({ ...this.presentItem(item), ...this.executionState(entry, item), workSig: workSignature(item) })),
         sequential: Boolean(entry.sequential),
         bedLabel: entry.bedLabel || "",
         supervisorId: entry.supervisorId || null,

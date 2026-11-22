@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { api } from "../api.js"
 import {
   DIRECTIONS,
@@ -13,13 +13,15 @@ import {
   targetTitle,
   techniqueLabel,
 } from "@shared/catalog.js"
-import { itemsOnSpot } from "@shared/body-marks.js"
+import { highlightTargets, itemsOnSpot } from "@shared/body-marks.js"
+import { findTodayMark, painByOrder } from "@shared/today-marks.js"
 import { useBackLayer } from "../back-layer.js"
 import { BodyStage } from "./BodyStage.jsx"
 import { EquipmentEditor } from "./patient/EquipmentEditor.jsx"
 import { EquipmentPicker } from "./patient/EquipmentPicker.jsx"
 import { ListPicker } from "./patient/ListPicker.jsx"
 import { DoseControl, PlanList } from "./patient/PlanList.jsx"
+import { TodayMarkEditor } from "./patient/TodayMark.jsx"
 import { InstructionsEditor, WorkflowControls } from "./patient/InstructionsEditor.jsx"
 import { Notice, Sheet } from "./patient/ui.jsx"
 import {
@@ -37,7 +39,10 @@ import {
 } from "./patient/helpers.js"
 import "./patient.css"
 
-export function PatientDay({ entryId, initial, pulse, live = true, onBack }) {
+const NO_MODEL_PAIN = {}
+const NO_FOCUS = []
+
+export function PatientDay({ entryId, initial, pulse, live = true, onBack, authMode = "" }) {
   const [entry, setEntry] = useState(null)
   const [staff, setStaff] = useState([])
   const [patients, setPatients] = useState([])
@@ -81,6 +86,8 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack }) {
   const [manageOpen, setManageOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [bodyGroup, setBodyGroup] = useState(null)
+  // 查看参与肌肉：正在看的那一项 id，没有则 null。不是弹层。
+  const [inspect, setInspect] = useState(null)
   // 手动模式保留原来的点一下直接加项；设备模式先弹选择器，确定设备/模板后才入库。
   const [addMode, setAddMode] = useState("manual")
   const [equipmentTarget, setEquipmentTarget] = useState(null)
@@ -109,8 +116,13 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack }) {
   const entryVersionRef = useRef(0)
   const onSelectRef = useRef(() => {})
   const stableSelect = useCallback((targetId, side) => onSelectRef.current(targetId, side), [])
+  const publicDemo = authMode === "public-demo"
+  const modelPain = useMemo(
+    () => (publicDemo ? NO_MODEL_PAIN : painByOrder(entry?.items, entry?.todayMarks)),
+    [publicDemo, entry],
+  )
 
-  // 返回键分层：重选模式 → 弹层 → 病人页本体（含「记回病症」提醒），按一次关一层。
+  // 返回键分层：查看参与肌肉 → 重选模式 → 弹层 → 病人页本体（含「记回病症」提醒），按一次关一层。
   const anySheet = Boolean(
     leaveAsk ||
       assignOpen ||
@@ -135,6 +147,19 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack }) {
     setLeaveAsk(false)
   })
   useBackLayer(reselecting, () => setReselecting(false))
+  // 弹层一开就退出查看；没有关联肌肉的项也不停在查看里。人体只拿下面这份列表。
+  const showInspect = Boolean(inspect) && !anySheet
+  const inspectFocus = useMemo(() => {
+    if (!showInspect) return NO_FOCUS
+    const item = entry?.items?.find((row) => row.id === inspect)
+    const targets = item ? highlightTargets(item) : NO_FOCUS
+    return targets.length ? targets : NO_FOCUS
+  }, [showInspect, inspect, entry])
+  useEffect(() => {
+    if (!inspect) return
+    if (anySheet || inspectFocus.length === 0) setInspect(null)
+  }, [inspect, anySheet, inspectFocus])
+  useBackLayer(inspectFocus.length > 0, () => setInspect(null))
 
   const applyResult = useCallback((result) => {
     if (!result) return
@@ -171,6 +196,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack }) {
     setItemAssignId(null)
     setActiveItemId(null)
     setBodyGroup(null)
+    setInspect(null)
     setEquipmentTarget(null)
     setReplacingItemId(null)
     setAddMode("manual")
@@ -223,10 +249,14 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack }) {
       .entry(entryId)
       .then(applyResult)
       .catch((err) => {
-        if (isPastMidnightError(err) && mountedRef.current) {
+        if (!mountedRef.current) return
+        if (isPastMidnightError(err)) {
           setPastMidnight(true)
           setNotice(pastMidnightNotice)
+          return
         }
+        // 同步失败不能装作没看见：页面可能停在旧清单上，下次推送/回前台自动重试。
+        setNotice({ text: `同步失败：${err instanceof Error ? err.message : "网络不通"}，稍后自动重试`, tone: "error" })
       })
   }, [pulse])
 
@@ -471,6 +501,16 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack }) {
 
   function personLabel(person) {
     return me?.id === person.id ? `${person.name} · 我` : person.name
+  }
+
+  function beginInspect(itemId) {
+    const item = entry?.items?.find((row) => row.id === itemId)
+    if (!highlightTargets(item).length) return
+    setNotice(blankNotice)
+    closeSheets()
+    setLeaveAsk(false)
+    setReselecting(false)
+    setInspect(itemId)
   }
 
   function closeSheets() {
@@ -879,6 +919,16 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack }) {
   const renameClash =
     renameText.trim() &&
     patients.find((patient) => patient.id !== entry.patientId && patient.name === renameText.trim())
+  const inspectNames = []
+  {
+    const seen = new Set()
+    for (const row of inspectFocus) {
+      const name = targetTitle(row.targetId, row.side)
+      if (!name || seen.has(name)) continue
+      seen.add(name)
+      inspectNames.push(name)
+    }
+  }
 
   return (
     <main className="patient-day">
@@ -914,7 +964,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack }) {
         ) : null}
       </header>
 
-      <div className={modelTucked ? "patient-stage is-tucked" : "patient-stage"}>
+      <div className={["patient-stage", modelTucked ? "is-tucked" : "", inspectNames.length ? "is-inspecting" : ""].filter(Boolean).join(" ")}>
         {modelTucked ? (
           <div className="patient-stage-tucked">
             <span>{entry.chiefSiteId ? `要治 ${chiefTitle}` : "人体已收起"}</span>
@@ -932,11 +982,21 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack }) {
               chiefSiteId={entry.chiefSiteId}
               chiefSide={entry.chiefSide}
               items={entry.items || []}
+              painByOrder={inspectNames.length ? NO_MODEL_PAIN : modelPain}
+              highlightTargets={inspectFocus}
               reselecting={reselecting}
               onSelect={stableSelect}
             />
           </>
         )}
+        {inspectNames.length ? (
+          <div className="patient-inspect" role="status">
+            <p className="patient-inspect-names">{inspectNames.join("、")}</p>
+            <button type="button" className="patient-inspect-exit" onClick={() => setInspect(null)}>
+              退出
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <div className="patient-lower">
@@ -979,6 +1039,9 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack }) {
           items={entry.items || []}
           currentIndex={firstUndone}
           solo={solo}
+          todayMarks={publicDemo ? [] : entry.todayMarks}
+          inspectId={inspectNames.length ? inspect : null}
+          onInspect={beginInspect}
           onToggle={(item) =>
             mutate(() => withVersion((v) => api.patchItem(entryId, item.id, { done: !item.done }, v)), {
               fail: "未能保存",
@@ -1262,6 +1325,21 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack }) {
           onClose={() => setBodyGroup(null)}
         >
           <Notice notice={notice} />
+          {publicDemo ? null : (
+            <TodayMarkEditor
+              key={`${bodyGroup.targetId}:${bodyGroup.side || "mid"}`}
+              mark={findTodayMark(entry.todayMarks, bodyGroup.targetId, bodyGroup.side)}
+              pending={pending}
+              onSave={(draft) => mutate(
+                () => withVersion((v) => api.setTodayMark(entryId, {
+                  targetId: bodyGroup.targetId,
+                  side: bodyGroup.side,
+                  ...draft,
+                }, v)),
+                { success: "已记下今天", fail: "未能保存" },
+              )}
+            />
+          )}
           <div className="patient-stack">
             {bodyGroupItems.map((item, index) => {
               const equipment = isEquipmentItem(item)

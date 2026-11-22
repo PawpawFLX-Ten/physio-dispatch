@@ -413,6 +413,12 @@ test("todayByEquipment aggregates typed tasks by type/unit with order, assignee 
     deviceId: "doc",
     entryId: first.entry.id,
     itemId: firstUltrasound.id,
+    patch: { started: true },
+  })
+  store.patchItem({
+    deviceId: "doc",
+    entryId: first.entry.id,
+    itemId: firstUltrasound.id,
     patch: { done: true },
   })
 
@@ -646,6 +652,7 @@ test("todayByEquipment shows idle units plus soft current/queued occupancy", () 
   assert.equal(occupied.tasks.length, 2)
 
   const currentItem = store.entryById(first.entry.id).items[0]
+  store.patchItem({ deviceId: "doc", entryId: first.entry.id, itemId: currentItem.id, patch: { started: true } })
   store.patchItem({ deviceId: "doc", entryId: first.entry.id, itemId: currentItem.id, patch: { done: true } })
   const advanced = store.view("doc").todayByEquipment.find((group) => group.equipmentUnitId === "ultrasound-1")
   assert.equal(advanced.currentTask.patientName, "李叔")
@@ -897,6 +904,12 @@ test("myTasks flattens today in global order, keeps done items and includes solo
     side: "left",
   })
   const bandDone = store.entryById(second.entry.id).items[0]
+  store.patchItem({
+    deviceId: "doc",
+    entryId: second.entry.id,
+    itemId: bandDone.id,
+    patch: { started: true },
+  })
   store.patchItem({
     deviceId: "doc",
     entryId: second.entry.id,
@@ -1439,6 +1452,8 @@ test("replaceItem rejects active/done/manual items and illegal combos without pa
   assert.equal(store.entryById(created.entry.id).version, lockedVersion)
 
   store.patchItem({ deviceId: "doc", entryId: created.entry.id, itemId: oldItem.id, patch: { started: false } })
+  // 完成前必须真实开始过：开始→完成是两次独立事件，完成时自动释放。
+  store.patchItem({ deviceId: "doc", entryId: created.entry.id, itemId: oldItem.id, patch: { started: true } })
   store.patchItem({
     deviceId: "doc",
     entryId: created.entry.id,

@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { workSignature } from "../server/helpers.js"
 import { ClinicStore, todayKey } from "../server/store.js"
 
 function openStore() {
@@ -1580,4 +1581,135 @@ test("staff buckets carry remaining minutes for the by-person view", () => {
   store.patchItem({ deviceId: "doc", entryId, itemId: items[1].id, patch: { technique: "equipment" } })
   const after = store.view("doc").todayByStaff.find((row) => row.staffId)
   assert.equal(after.minutes, 0)
+})
+
+test("today pain stays on today's entry and does not count as a changed technique", () => {
+  const store = openStore()
+  setupRoom(store)
+  const created = store.createPatient({ deviceId: "doc", name: "周阿姨", conditionName: "肩痛" })
+  const entryId = created.entry.id
+  const patientId = created.entry.patientId
+  store.setChief({ deviceId: "doc", entryId, targetId: "shoulder", side: "left" })
+  store.addItem({ deviceId: "doc", entryId, targetId: "quad", side: "left" })
+  store.addItem({ deviceId: "doc", entryId, targetId: "hamstring", side: "right" })
+  store.leave({ deviceId: "doc", entryId, updateCondition: true })
+  const before = workSignature(store.entryById(entryId).items[0])
+  store.entryById(entryId).divergedAcked = true
+  const saved = store.setTodayMark({
+    deviceId: "doc",
+    entryId,
+    targetId: "quad",
+    side: "left",
+    pain: 5,
+    limits: ["僵", "无力"],
+    note: " 外展到肩平就痛 ",
+  })
+  assert.equal(workSignature(store.entryById(entryId).items[0]), before)
+  assert.equal(saved.entry.diverged, false)
+  assert.equal(saved.entry.leaveAsk, false)
+  assert.equal(store.entryById(entryId).divergedAcked, true)
+  assert.equal(saved.entry.todayMarks[0].note, "外展到肩平就痛")
+  const tasks = saved.myTasks
+  assert.equal(tasks.find((task) => task.targetId === "quad").todayLine, "今天：疼 5 · 僵 · 无力 · 外展到肩平就痛")
+  assert.equal(tasks.find((task) => task.targetId === "hamstring").todayLine, null)
+  store.leave({ deviceId: "doc", entryId, updateCondition: true })
+  const condition = store.patient(patientId).conditions[0]
+  assert.equal(condition.todayMarks, undefined)
+  assert.equal(JSON.stringify(condition).includes("外展到肩平就痛"), false)
+  assert.equal(store.entryById(entryId).todayMarks[0].pain, 5)
+  const template = store.saveTemplateFromEntry({ deviceId: "doc", entryId, name: "肩一套" })
+  assert.equal(JSON.stringify(template.templates.at(-1) ? store.state.templates.at(-1) : {}).includes("外展"), false)
+  const other = store.createPatient({ deviceId: "doc", name: "李叔", conditionName: "腰" })
+  store.copyCondition({
+    deviceId: "doc",
+    conditionId: condition.id,
+    targetPatientId: other.entry.patientId,
+    fromToday: true,
+  })
+  const copied = store.patient(other.entry.patientId).conditions.find((row) => row.name === "肩痛")
+  assert.equal(copied.todayMarks, undefined)
+  assert.equal(JSON.stringify(copied).includes("外展"), false)
+  assert.equal(copied.items.some((item) => item.pain != null || item.limits), false)
+  const today = todayKey()
+  store.state.days["2000-01-01"] = store.state.days[today]
+  delete store.state.days[today]
+  const again = store.repeatLastDay({ deviceId: "doc", patientId })
+  assert.equal(store.entryById(again.entry.id).todayMarks, undefined)
+  assert.deepEqual(again.entry.todayMarks, [])
+  assert.equal(again.myTasks.every((task) => task.todayLine == null), true)
+  assert.equal(store.state.days["2000-01-01"].entries.find((row) => row.patientId === patientId).todayMarks[0].pain, 5)
+})
+
+test("import drops unrecognized today marks and public demo drops the whole section", () => {
+  const store = openStore()
+  setupRoom(store)
+  const created = store.createPatient({ deviceId: "doc", name: "吴阿姨", conditionName: "膝" })
+  const entryId = created.entry.id
+  store.setChief({ deviceId: "doc", entryId, targetId: "knee", side: "left" })
+  store.addItem({ deviceId: "doc", entryId, targetId: "quad", side: "left" })
+  store.leave({ deviceId: "doc", entryId, updateCondition: true })
+  const data = store.exportData("doc")
+  const entry = data.days[todayKey()].entries[0]
+  entry.todayMarks = [
+    { targetId: "not-real", side: "left", pain: 3, note: "丢掉" },
+    { targetId: "quad", side: "up", pain: 3, note: "侧别不对" },
+    { targetId: "quad", side: "left", pain: 11, limits: ["飞", "无力"], note: "先写的" },
+    { targetId: "quad", side: "left", pain: 5, limits: ["僵", "飞"], note: " 外 展到肩平就痛 " },
+    { targetId: "hamstring", side: "right", pain: null, limits: [], note: "   " },
+    { targetId: "soleus", side: "left", pain: 0, note: "不痛" },
+    "nope",
+  ]
+  data.patients[0].conditions[0].todayMarks = [{ targetId: "quad", side: "left", pain: 9 }]
+  data.patients[0].conditions[0].items[0].pain = 9
+  data.patients[0].conditions[0].items[0].limits = ["疼"]
+  store.importData({ deviceId: "doc", data })
+  const raw = store.todayRecord().entries[0]
+  assert.deepEqual(raw.todayMarks, [
+    { targetId: "quad", side: "left", pain: 5, limits: ["僵"], note: "外展到肩平就痛" },
+    { targetId: "soleus", side: "left", pain: 0, limits: [], note: "不痛" },
+  ])
+  const condition = store.state.patients.find((row) => row.name === "吴阿姨").conditions[0]
+  assert.equal(condition.todayMarks, undefined)
+  assert.equal(condition.items[0].pain, undefined)
+  assert.equal(condition.items[0].limits, undefined)
+  store.authMode = "public-demo"
+  // 公开演示拒绝导入整份档案；恢复自家云端备份走 internal 通道，仍按演示模式清洗标记。
+  assert.throws(() => store.importData({ deviceId: "doc", data }), /公开演示不能导入/)
+  store.importData({ deviceId: "doc", data }, { internal: true })
+  assert.equal(store.todayRecord().entries[0].todayMarks, undefined)
+  const hidden = store.setTodayMark({
+    deviceId: "doc",
+    entryId: store.todayRecord().entries[0].id,
+    targetId: "quad",
+    side: "left",
+    pain: 8,
+    limits: ["疼"],
+    note: "不该留下",
+  })
+  assert.deepEqual(hidden.entry.todayMarks, [])
+  assert.equal(hidden.myTasks[0].todayLine, null)
+  assert.equal(store.todayRecord().entries[0].todayMarks, undefined)
+})
+
+test("local disk reload honors authMode the same way import does", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clinic-demo-reload-"))
+  const file = path.join(dir, "clinic.json")
+  const store = new ClinicStore(file)
+  store.load()
+  setupRoom(store)
+  const created = store.createPatient({ deviceId: "doc", name: "郑阿姨", conditionName: "膝" })
+  const entryId = created.entry.id
+  store.setChief({ deviceId: "doc", entryId, targetId: "knee", side: "left" })
+  store.addItem({ deviceId: "doc", entryId, targetId: "quad", side: "left" })
+  store.setTodayMark({ deviceId: "doc", entryId, targetId: "quad", side: "left", pain: 6, note: "下楼痛" })
+  assert.equal(store.entryById(entryId).todayMarks.length, 1)
+
+  // 同一份磁盘：普通重载保留，公开演示重载整段丢掉——和 importData 一个口径。
+  const plain = new ClinicStore(file)
+  plain.load()
+  assert.equal(plain.entryById(entryId).todayMarks[0].pain, 6)
+  const demo = new ClinicStore(file)
+  demo.authMode = "public-demo"
+  demo.load()
+  assert.equal(demo.entryById(entryId).todayMarks, undefined)
 })

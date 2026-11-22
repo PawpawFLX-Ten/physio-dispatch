@@ -177,3 +177,24 @@ test("口令防猜次数存在 SQLite，重启不重置，十分钟窗口结束�
   assert.equal(new DurableClinicStore(disk).allowLoginAttempt("test-ip", now), false)
   assert.equal(store.allowLoginAttempt("test-ip", now + 10 * 60 * 1000), true)
 })
+
+test("公开演示从云端记录里丢掉今天的疼，再写也不留下", (t) => {
+  const { store, disk, run } = room(t)
+  const created = run(() => store.createPatient({ deviceId: "doc", name: "演示", conditionName: "膝" }))
+  const entryId = created.entry.id
+  run(() => store.setChief({ deviceId: "doc", entryId, targetId: "knee", side: "left" }))
+  run(() => store.addItem({ deviceId: "doc", entryId, targetId: "quad", side: "left" }))
+  run(() => store.setTodayMark({
+    deviceId: "doc", entryId, targetId: "quad", side: "left", pain: 4, limits: ["僵"], note: "外展就痛",
+  }))
+  assert.equal(store.state.days[todayKey()].entries[0].todayMarks[0].pain, 4)
+  const demo = new DurableClinicStore(disk, { authMode: "public-demo" })
+  assert.equal(demo.state.days[todayKey()].entries[0].todayMarks, undefined)
+  const result = demo.run(() => demo.setTodayMark({
+    deviceId: "doc", entryId, targetId: "quad", side: "left", pain: 9, limits: ["疼"], note: "不该留下",
+  }), { mutating: true, email: "doctor@example.test", deviceId: "doc" })
+  const view = JSON.parse(result.body)
+  assert.deepEqual(view.entry.todayMarks, [])
+  assert.equal(view.myTasks[0].todayLine, null)
+  assert.equal(demo.state.days[todayKey()].entries[0].todayMarks, undefined)
+})

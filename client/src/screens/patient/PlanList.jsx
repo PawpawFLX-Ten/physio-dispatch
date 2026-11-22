@@ -1,9 +1,11 @@
 // 今日单条目清单：滑动删除、拖动排序、当前项标记、行内完成。
 import { useEffect, useRef, useState } from "react"
 import { targetTitle } from "@shared/catalog.js"
+import { highlightTargets } from "@shared/body-marks.js"
+import { findTodayMark, todayListTag } from "@shared/today-marks.js"
 import { isEquipmentInUse, isEquipmentItem, itemLine, linkedTargetTitles, originElement, removePast, sameIds, stepsFrom } from "./helpers.js"
 
-export function TreatmentRow({ item, index, current, solo, dragging, offsetY, swipeX, onToggle, onAssign, onRowPointerDown, onHandlePointerDown }) {
+export function TreatmentRow({ item, index, current, solo, todayTag, inspecting, dragging, offsetY, swipeX, onToggle, onAssign, onInspect, onRowPointerDown, onHandlePointerDown }) {
   const transform = dragging
     ? `translate3d(0, ${offsetY}px, 0)`
     : swipeX
@@ -17,6 +19,7 @@ export function TreatmentRow({ item, index, current, solo, dragging, offsetY, sw
   // 设备摘要由服务端统一拼接设备/机台/参数；组次型设备也已在摘要里带剂量，避免重复。
   const cardDetail = equipment && item.equipmentSummary ? item.equipmentSummary : itemLine(item)
   const linkedTitles = linkedTargetTitles(item)
+  const canInspect = highlightTargets(item).length > 0
   return (
     <li className={rowClass} data-item={item.id}>
       <div className="patient-row-delete" aria-hidden="true">
@@ -31,6 +34,7 @@ export function TreatmentRow({ item, index, current, solo, dragging, offsetY, sw
           <div className="patient-row-title">
             <span className="patient-index">{current ? "▶" : index + 1}</span>
             <span className="patient-target">{targetTitle(item.targetId, item.side)}</span>
+            {todayTag ? <span className="patient-today-tag">{todayTag}</span> : null}
           </div>
           {linkedTitles.length ? <p className="patient-row-linked">{`关联 ${linkedTitles.join(" · ")}`}</p> : null}
           {inUse ? (
@@ -40,6 +44,21 @@ export function TreatmentRow({ item, index, current, solo, dragging, offsetY, sw
           ) : null}
           <p className={equipment ? "patient-meta is-equipment" : "patient-meta"}>{cardDetail}</p>
           {!item.done && item.canExecute === false ? <p className="patient-meta error">{item.reason}</p> : null}
+          {canInspect ? (
+            <button
+              type="button"
+              className={inspecting ? "patient-inspect-btn is-on" : "patient-inspect-btn"}
+              data-stop=""
+              aria-pressed={inspecting}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation()
+                onInspect?.(item.id)
+              }}
+            >
+              看参与肌肉
+            </button>
+          ) : null}
         </div>
         {!solo ? (
           <button
@@ -79,7 +98,7 @@ export function TreatmentRow({ item, index, current, solo, dragging, offsetY, sw
   )
 }
 
-export function PlanList({ items, currentIndex, solo, onToggle, onAssign, onOpen, onRemove, onReorder }) {
+export function PlanList({ items, currentIndex, solo, todayMarks, inspectId, onToggle, onAssign, onInspect, onOpen, onRemove, onReorder }) {
   const [preview, setPreview] = useState(null)
   const [draggingId, setDraggingId] = useState(null)
   const [dragY, setDragY] = useState(0)
@@ -284,11 +303,14 @@ export function PlanList({ items, currentIndex, solo, onToggle, onAssign, onOpen
           index={index}
           current={index === currentIndex && !item.done}
           solo={solo}
+          todayTag={todayListTag(findTodayMark(todayMarks, item.targetId, item.side))}
+          inspecting={inspectId === item.id}
           dragging={draggingId === item.id}
           offsetY={draggingId === item.id ? dragY : 0}
           swipeX={swipeOffset?.id === item.id ? swipeOffset.dx : 0}
           onToggle={() => onToggle(item)}
           onAssign={() => onAssign(item)}
+          onInspect={onInspect}
           onRowPointerDown={(event) => startSwipe(event, item.id)}
           onHandlePointerDown={(event) => startDrag(event, item.id)}
         />

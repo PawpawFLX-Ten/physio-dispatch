@@ -27,10 +27,12 @@ import { createLimiter, downloadBytes } from "@shared/body-download.js"
 import { chooseBodyHit } from "@shared/body-pick.js"
 import {
   buildMarkState,
+  highlightMarkKeys,
   markKey,
   ordersFor,
   resolvePaintRole,
 } from "@shared/body-marks.js"
+import { formatModelOrder, painForOrder, TODAY_MODEL_LABEL_CAP } from "@shared/today-marks.js"
 import "./body.css"
 
 const DRAG_PX = 8
@@ -140,9 +142,52 @@ function megabytes(bytes) {
   return (bytes / 1048576).toFixed(1)
 }
 
-export function BodyStage({ chiefSiteId, chiefSide, items, reselecting, onSelect }) {
+function painLabelKeys(markers, state, painMap) {
+  const ranked = []
+  for (const entry of markers) {
+    const order = ordersFor(entry.id, entry.side, state)
+    let rank = null
+    for (const n of order) {
+      if (painForOrder(painMap, n) == null) continue
+      rank = rank == null ? n : Math.min(rank, n)
+    }
+    if (rank == null) continue
+    ranked.push({ key: markKey(entry.id, entry.side), rank })
+  }
+  ranked.sort((a, b) => a.rank - b.rank || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+  const keys = new Set()
+  for (const row of ranked) {
+    if (keys.size >= TODAY_MODEL_LABEL_CAP) break
+    keys.add(row.key)
+  }
+  return keys
+}
+
+function paintOrderLabel(label, order, role, painMap, allowPain) {
+  const nodes = []
+  let anyPain = false
+  order.forEach((n, index) => {
+    if (index) nodes.push(document.createTextNode(" "))
+    const pain = allowPain ? painForOrder(painMap, n) : null
+    if (pain == null) {
+      nodes.push(document.createTextNode(String(n)))
+    } else {
+      const span = document.createElement("span")
+      span.className = "body-pain-num"
+      span.textContent = formatModelOrder(n, pain)
+      nodes.push(span)
+      anyPain = true
+    }
+  })
+  label.element.replaceChildren(...nodes)
+  label.element.className = ["body-stage-label", role === "workDone" ? "is-done" : "", anyPain ? "has-pain" : ""]
+    .filter(Boolean)
+    .join(" ")
+}
+
+export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, highlightTargets = null, reselecting, onSelect }) {
   const viewRef = useRef(null)
-  const propsRef = useRef({ chiefSiteId, chiefSide, items, onSelect })
+  const propsRef = useRef({ chiefSiteId, chiefSide, items, painByOrder, highlightTargets, onSelect })
   const paintRef = useRef(() => {})
   const yawRef = useRef(null)
   const zoomRef = useRef(null)
@@ -152,7 +197,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, reselecting, onSelect
   // 加载失败后整段初始化重来一遍的计数器（挂进大 effect 的依赖）。
   const [attempt, setAttempt] = useState(0)
 
-  propsRef.current = { chiefSiteId, chiefSide, items, onSelect }
+  propsRef.current = { chiefSiteId, chiefSide, items, painByOrder, highlightTargets, onSelect }
 
   useEffect(() => {
     const view = viewRef.current
@@ -507,6 +552,11 @@ export function BodyStage({ chiefSiteId, chiefSide, items, reselecting, onSelect
           chiefSide: current.chiefSide,
           items: current.items,
         })
+        // 空列表 = 正常上色。有列表时只把这些目标留在原来的角色色，其余降到透视那一档。
+        const focusKeys = highlightMarkKeys(current.highlightTargets)
+        const focusing = focusKeys.size > 0
+        // 查看时不叠疼痛数字，退出后照旧。不另画一套带序号的肌肉标签。
+        const painKeys = focusing ? null : painLabelKeys(markers, state, current.painByOrder)
         for (const entry of markers) {
           const role = resolvePaintRole(entry.id, entry.side, state)
           entry.material.color.setHex(hexForRole(role, entry.base))
@@ -515,9 +565,13 @@ export function BodyStage({ chiefSiteId, chiefSide, items, reselecting, onSelect
           if (!label) continue
           label.visible = order.length > 0
           if (order.length) {
-            label.element.textContent = order.join(" ")
-            label.element.className =
-              role === "workDone" ? "body-stage-label is-done" : "body-stage-label"
+            paintOrderLabel(
+              label,
+              order,
+              role,
+              focusing ? null : current.painByOrder,
+              Boolean(painKeys?.has(markKey(entry.id, entry.side))),
+            )
           }
         }
         // 深层肌肉被浅层盖住：单子上出现这类目标时自动「透视」，
@@ -525,19 +579,22 @@ export function BodyStage({ chiefSiteId, chiefSide, items, reselecting, onSelect
         const markedIds = new Set([state.chiefSiteId])
         for (const key of state.byKey.keys()) markedIds.add(String(key).split(":")[0])
         markedIds.delete(null)
-        const xray = [...markedIds].some((id) => OCCLUDED_TARGETS.has(id))
+        const xray = !focusing && [...markedIds].some((id) => OCCLUDED_TARGETS.has(id))
         dimmedMaterials.clear()
         materialByTarget.clear()
         for (const entry of markers) materialByTarget.set(entry.id, entry.material)
         const dim = (material, marked) => {
           if (material.opacity === 0) return // 隐形拾取球不参与透视
-          const faint = xray && !marked
+          const faint = (focusing || xray) && !marked
           material.transparent = faint
           material.opacity = faint ? 0.12 : 1
           material.depthWrite = !faint
           if (faint) dimmedMaterials.add(material)
         }
-        for (const entry of markers) dim(entry.material, markedIds.has(entry.id))
+        for (const entry of markers) {
+          const marked = focusing ? focusKeys.has(markKey(entry.id, entry.side)) : markedIds.has(entry.id)
+          dim(entry.material, marked)
+        }
         dim(boneMat, false)
         dim(muscleMat, false)
         invalidate()
@@ -648,6 +705,8 @@ export function BodyStage({ chiefSiteId, chiefSide, items, reselecting, onSelect
       let pinch = null
 
       function pick(clientX, clientY) {
+        // 查看参与肌肉时点模型不派工、不点亮、不开弹层。转动和缩放仍走原来的拖拽。
+        if (highlightMarkKeys(propsRef.current.highlightTargets).size > 0) return
         const rect = renderer.domElement.getBoundingClientRect()
         if (rect.width < 1 || rect.height < 1) return
         pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1
@@ -873,7 +932,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, reselecting, onSelect
 
   useEffect(() => {
     paintRef.current()
-  }, [chiefSiteId, chiefSide, items])
+  }, [chiefSiteId, chiefSide, items, painByOrder, highlightTargets])
 
   return (
     <section className={phase === "failed" ? "body-stage is-failed" : "body-stage"}>

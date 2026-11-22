@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
-import { api, getDeviceId } from "./api.js"
+import { api, getDeviceId, noteSession } from "./api.js"
 import { parseChangeEvent } from "@shared/events.js"
 import { openLiveConnection } from "./live-connection.js"
 import { Gate } from "./screens/Gate.jsx"
@@ -17,9 +17,15 @@ export default function App() {
   const [entryInitial, setEntryInitial] = useState(null)
   const [error, setError] = useState("")
   const [pulse, setPulse] = useState(0)
-  // 别人刚改过数据的名字：被动提示几秒就收，不用任何人点。
-  const [changedBy, setChangedBy] = useState("")
-  const changedByTimer = useRef(null)
+  // 同步三态：syncing=正在拉别人的改动，updated=已更新（几秒后自收），failed=失败自动重试。
+  const [syncNotice, setSyncNotice] = useState("")
+  const [syncPhase, setSyncPhase] = useState("idle")
+  const syncBy = useRef("")
+  const syncTimer = useRef(null)
+  const syncRetry = useRef(null)
+  // 是否有一条看得见的同步横幅挂着（正在同步/失败），决定成功后要不要亮「已更新」。
+  const syncActiveRef = useRef(false)
+  const syncPendingRef = useRef(false)
   // 实时连接断了要让用的人知道（列表停在旧数据不是「没活派给我」）。
   const [live, setLive] = useState(true)
   // 深色模式跟随系统：自动换、没有开关（昏暗的治疗室里不刺眼）。
@@ -36,16 +42,41 @@ export default function App() {
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#12100d" : "#f3eadf")
   }, [dark])
 
-  async function refresh() {
-    const next = await api.session()
-    setSnap(next)
-    setError("")
-    return next
+  // 同一时刻只允许一个刷新在途：推送连发时合并成一次，期间的新事件结束后再补拉，
+  // 旧响应永远没有机会盖掉新数据。
+  const refreshGate = useRef({ inflight: null, again: false })
+
+  function refresh() {
+    noteSession(snap)
+    const gate = refreshGate.current
+    if (gate.inflight) {
+      gate.again = true
+      return gate.inflight
+    }
+    const cycle = (async () => {
+      try {
+        for (;;) {
+          gate.again = false
+          const next = await api.session()
+          noteSession(next)
+          setSnap(next)
+          setError("")
+          if (!gate.again) return next
+        }
+      } finally {
+        gate.inflight = null
+      }
+    })()
+    gate.inflight = cycle
+    return cycle
   }
 
   // 写接口的返回都带全套最新视图：直接喂给状态，省一次「改完再拉一遍」的往返。
   function applySnap(next) {
-    if (next && next.stage === "ready") setSnap(next)
+    if (next && next.stage === "ready") {
+      noteSession(next)
+      setSnap(next)
+    }
   }
 
   // 空闲时预取病人页的懒包（three.js + 模型加载逻辑）：第一次点病人行不用现场下几百 KB。
@@ -87,38 +118,80 @@ export default function App() {
   }, [snap?.stage, snap?.staff?.length])
 
   // 别的手机一改，服务器推一条过来：停在今日单就刷新列表，开着病人页由病人页自己拉。
+  // 首次连接前刚拉过首屏，不重复拉；真正断线后重连成功才补拉一次。
   const connected = Boolean(snap)
   const cloud = snap?.hosting === "cloudflare"
   useEffect(() => {
     if (!connected) return undefined
     let debounce
+    let openedOnce = false
     const close = openLiveConnection({ cloud, onMessage: (raw) => {
       // 自己改的数据服务器会带上 origin，应用返回值时已经拿到了最新状态，不用再拉一遍。
       const payload = parseChangeEvent(raw)
       if (payload?.origin && payload.origin === getDeviceId()) return
-      if (payload?.by) {
-        setChangedBy(payload.by)
-        clearTimeout(changedByTimer.current)
-        changedByTimer.current = setTimeout(() => setChangedBy(""), 4000)
-      }
+      // 先亮「正在同步」，拉到了才说「已更新」；拉不到要说失败，不能装作已同步。
+      syncBy.current = payload?.by || syncBy.current
+      syncPendingRef.current = true
+      syncActiveRef.current = true
+      setSyncPhase("syncing")
+      setSyncNotice(syncBy.current ? `${syncBy.current} 刚改过，正在同步…` : "正在同步…")
+      clearTimeout(syncTimer.current)
+      clearTimeout(syncRetry.current)
       clearTimeout(debounce)
       debounce = setTimeout(() => setPulse((n) => n + 1), 400)
     }, onState: setLive, onOpen: () => {
-      // 重连成功当收到一次推送：断线期间别人的改动补上。
+      if (!openedOnce) {
+        openedOnce = true
+        return
+      }
+      // 真正重连成功当收到一次推送：断线期间别人的改动补上。
       setPulse((n) => n + 1)
+    }, onAuthLost: () => {
+      // 云端口令/Access 会话过期：刷新页面走统一登录恢复，不留在「正在重连」里打转。
+      if (snap?.hosting === "cloudflare") window.location.reload()
     } })
     return () => {
       clearTimeout(debounce)
-      clearTimeout(changedByTimer.current)
       close?.()
     }
-  }, [connected, cloud])
+  }, [connected, cloud, snap?.hosting])
+
+  // 同步结果三态展示：updated 几秒自收；failed 挂着并自动重试，好了自然替换。
+  // 回前台这类没有推送伴随的刷新则安静收场，不弹无意义的「已更新」。
+  function showSyncResult(ok) {
+    clearTimeout(syncTimer.current)
+    clearTimeout(syncRetry.current)
+    if (ok) {
+      const visible = syncPendingRef.current || syncActiveRef.current
+      syncPendingRef.current = false
+      if (!visible) return
+      syncActiveRef.current = true
+      setSyncPhase("updated")
+      setSyncNotice(syncBy.current ? `${syncBy.current} 刚改过，已更新` : "已更新")
+      syncBy.current = ""
+      syncTimer.current = setTimeout(() => {
+        syncActiveRef.current = false
+        setSyncPhase("idle")
+        setSyncNotice("")
+      }, 4000)
+      return
+    }
+    syncActiveRef.current = true
+    setSyncPhase("failed")
+    setSyncNotice("同步失败，正在自动重试")
+    syncRetry.current = setTimeout(() => setPulse((n) => n + 1), 5000)
+  }
 
   useEffect(() => {
     if (!pulse) return
-    if (entryId) return
-    refresh().catch(() => {})
-  }, [pulse])
+    if (entryId) {
+      // 病人页自己拉自己的单；它的失败提示由病人页负责。
+      setSyncPhase("idle")
+      setSyncNotice("")
+      return
+    }
+    refresh().then(() => showSyncResult(true)).catch(() => showSyncResult(false))
+  }, [pulse, entryId])
 
   // 今日任务角标 + 本地通知：PWA 装在主屏时能显示未完成数；页面在后台但没被系统杀掉时，
   // 新任务仍可发出本机通知。真正的锁屏推送受局域网 HTTP/系统省电限制，不做虚假承诺。
@@ -183,6 +256,12 @@ export default function App() {
     return () => document.removeEventListener("visibilitychange", onVisible)
   }, [])
 
+  // 卸载时收掉同步横幅的定时器。
+  useEffect(() => () => {
+    clearTimeout(syncTimer.current)
+    clearTimeout(syncRetry.current)
+  }, [])
+
   const demoNotice = snap?.authMode === "public-demo" ? (
     <aside className="public-demo-banner" role="status">
       <strong>公开演示 · 无登录保护</strong>
@@ -219,6 +298,7 @@ export default function App() {
           initial={entryInitial}
           pulse={pulse}
           live={live}
+          authMode={snap.authMode}
           onBack={(result) => {
             setEntryId(null)
             setEntryInitial(null)
@@ -231,7 +311,7 @@ export default function App() {
       </>
     )
   }
-  return <>{demoNotice}<Today snap={snap} live={live} changedBy={changedBy} onRefresh={refresh} onSnap={applySnap} onOpen={(id, initial) => {
+  return <>{demoNotice}<Today snap={snap} live={live} syncPhase={syncPhase} syncNotice={syncNotice} onRefresh={refresh} onSnap={applySnap} onOpen={(id, initial) => {
     setEntryId(id)
     setEntryInitial(initial || null)
   }} /></>

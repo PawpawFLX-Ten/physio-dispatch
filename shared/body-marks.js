@@ -40,6 +40,38 @@ export function keysForItem(item) {
 }
 
 /**
+ * 这一项要在人体上突出的目标。只读该项已经记下的 linkedTargets，不查动作模板。
+ * 空数组 = 没有关联肌肉：不出现「看参与肌肉」，人体保持正常上色。
+ * 第一期不分主要/辅助，顺序就是关联数组里的顺序。
+ * @returns {{ targetId: string, side: "left"|"right"|null }[]}
+ */
+export function highlightTargets(item) {
+  if (!Array.isArray(item?.linkedTargets)) return []
+  const targets = []
+  const seen = new Set()
+  for (const row of item.linkedTargets) {
+    const targetId = typeof row?.targetId === "string" ? row.targetId : ""
+    if (!targetId) continue
+    const side = row?.side === "left" || row?.side === "right" ? row.side : null
+    const key = `${targetId}:${side || ""}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    targets.push({ targetId, side })
+  }
+  return targets
+}
+
+/** 突出列表落到模型键上。空列表表示不加这层上色。缺侧别时左右都算，腰颈落 mid。 */
+export function highlightMarkKeys(targets) {
+  const keys = new Set()
+  if (!Array.isArray(targets)) return keys
+  for (const row of targets) {
+    for (const key of keysForTarget(row?.targetId, row?.side)) keys.add(key)
+  }
+  return keys
+}
+
+/**
  * @param {{ chiefSiteId?: string|null, chiefSide?: string|null, items?: object[] }} input
  * @returns {{
  *   byKey: Map<string, { orders: number[], allDone: boolean }>,

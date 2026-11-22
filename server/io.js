@@ -114,7 +114,8 @@ export const ioMethods = {
     }
     let state = null
     try {
-      state = normalizeLoadedState(JSON.parse(fs.readFileSync(this.file, "utf8")))
+      // authMode 和 importData 同一来源：公开演示重载磁盘时也要把今天的标记洗掉。
+      state = normalizeLoadedState(JSON.parse(fs.readFileSync(this.file, "utf8")), this.authMode)
     } catch {
       state = null
     }
@@ -133,7 +134,7 @@ export const ioMethods = {
     const dir = this.backupDir()
     for (const name of [...this.backupFiles(dir)].reverse()) {
       try {
-        const state = normalizeLoadedState(JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")))
+        const state = normalizeLoadedState(JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")), this.authMode)
         if (state) {
           this.recoveredFrom = name
           return state

@@ -5,17 +5,19 @@ import { api } from "../api.js"
 import { matchesInitials } from "../pinyin.js"
 
 // 选择患者只读；预览和派发分开。关闭草稿不增加今日单、不追加项目。
+// sequential=null 表示「沿用原单的顺序设置」：不显式勾选就不改写并行单。
 export function TodayCommandSheet({ snap, onClose, onSnap, onDone }) {
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState(null)
   const [text, setText] = useState("")
   const [side, setSide] = useState("")
-  const [sequential, setSequential] = useState(true)
+  const [sequential, setSequential] = useState(null)
   const [preview, setPreview] = useState(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
   const busy = useRef(false)
   const inputRef = useRef(null)
+  const todayByPatient = useMemo(() => new Map((snap.today || []).map((entry) => [entry.patientId, entry])), [snap.today])
   const patients = useMemo(() => {
     const today = new Map((snap.today || []).map((entry) => [entry.patientId, entry]))
     return (snap.patients || [])
@@ -31,13 +33,23 @@ export function TodayCommandSheet({ snap, onClose, onSnap, onDone }) {
     setError("")
   }
 
+  // 换病人就是换一套上下文：上一人的整套侧别和顺序选择不能带过来。
+  function switchPatient() {
+    setSelected(null)
+    setPreview(null)
+    setText("")
+    setSide("")
+    setSequential(null)
+    setError("")
+  }
+
   async function submit(event) {
     event.preventDefault()
     if (busy.current || !selected || !text.trim()) return
     busy.current = true
     setPending(true)
     setError("")
-    const input = { patientId: selected.id, text: text.trim(), side: side || undefined, sequential }
+    const input = { patientId: selected.id, text: text.trim(), side: side || undefined, sequential: sequential ?? undefined }
     try {
       if (!preview) {
         inputRef.current?.blur()
@@ -85,7 +97,7 @@ export function TodayCommandSheet({ snap, onClose, onSnap, onDone }) {
           <form onSubmit={submit}>
             <div className="today-command-selected">
               <strong>{selected.name}</strong>
-              <button type="button" className="secondary" disabled={pending} onClick={() => { setSelected(null); setPreview(null); setText(""); setError("") }}>换病人</button>
+              <button type="button" className="secondary" disabled={pending} onClick={switchPatient}>换病人</button>
             </div>
             <div className="command-shortcuts">
               <button type="button" className="secondary" disabled={pending} onClick={() => change(setText, "照上次")}>照上次</button>
@@ -100,7 +112,7 @@ export function TodayCommandSheet({ snap, onClose, onSnap, onDone }) {
                 <option value="">沿用原侧别</option><option value="left">左侧</option><option value="right">右侧</option><option value="both">双侧</option>
               </select>
             </label>
-            <label className="workflow-check"><input type="checkbox" checked={sequential} disabled={pending} onChange={(event) => change(setSequential, event.target.checked)} />按顺序执行，前一步完成后才能做下一步</label>
+            <label className="workflow-check" title="不勾选时沿用这张单/上次安排自己的顺序设置"><input type="checkbox" checked={sequential ?? (preview ? Boolean(preview.draft.sequential) : todayByPatient.get(selected.id)?.sequential === true)} disabled={pending} onChange={(event) => change(setSequential, event.target.checked)} />按顺序执行，前一步完成后才能做下一步</label>
             {preview ? (
               <div className="today-command-preview" aria-live="polite">
                 <h3>{preview.draft.sourceLabel}</h3>
@@ -121,6 +133,7 @@ export function TodayCommandSheet({ snap, onClose, onSnap, onDone }) {
                   ))}
                 </ol>
                 <p className="muted">未明确说出的参数会在上方完整列出，请核对；程序不作治疗建议。</p>
+                <p className="muted">{`执行顺序：${preview.draft.sequential ? "按顺序执行，前一步完成后才能做下一步" : "可并行，现场可自行安排先后"}`}</p>
                 {side ? <p className="muted">整套换侧只映射结构化部位；操作说明文字里的左右也请核对。</p> : null}
               </div>
             ) : null}

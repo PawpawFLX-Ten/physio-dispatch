@@ -93,12 +93,17 @@ export const templateMethods = {
     const template = this.templateById(templateId)
     if (!template) fail(404, "找不到这个模板")
     if (!name?.trim()) fail(400, "请填写病人姓名")
+    // 和新建病人一样的短窗口幂等：超时重试、双击不再建第二个同名病人。
+    const contentKey = `template|${name.trim()}|${templateId}|${side || ""}`
+    const recent = this.recentCreateHit(deviceId, contentKey)
+    if (recent) return this.entryView(deviceId, recent)
     const condition = this.conditionFromTemplate(template, side)
     const patient = { id: id(), name: name.trim(), conditions: [condition] }
     this.state.patients.push(patient)
     const entry = this.makeEntry(patient, [condition.id], condition.id)
     this.day().entries.push(entry)
     this.save()
+    this.rememberCreate(deviceId, contentKey, entry.id)
     this.audit(deviceId, "从模板建档", { 病人: patient.name, 模板: template.name })
     return this.entryView(deviceId, entry.id)
   },

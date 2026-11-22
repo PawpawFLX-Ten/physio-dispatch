@@ -29,6 +29,7 @@ export const routes = [
   ["POST", "/api/entries/:entryId/items/:itemId/replace", (s, b) => s.replaceItem(b)],
   ["POST", "/api/entries/:entryId/items/restore", (s, b) => s.restoreItem(b)],
   ["PATCH", "/api/entries/:entryId/items/:itemId", (s, b) => s.patchItem(b)],
+  ["POST", "/api/entries/:entryId/today-mark", (s, b) => s.setTodayMark(b)],
   ["DELETE", "/api/entries/:entryId/items/:itemId", (s, b) => s.removeItem(b)],
   ["POST", "/api/entries/:entryId/reorder", (s, b) => s.reorder(b)],
   ["POST", "/api/entries/:entryId/assign-all", (s, b) => s.assignAll(b)],

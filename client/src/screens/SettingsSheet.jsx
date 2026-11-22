@@ -150,22 +150,30 @@ export function SettingsSheet({ snap, pending, error, run, onClose, onRefresh })
                   >
                     导出
                   </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={pending}
-                    onClick={() => importRef.current?.click()}
-                  >
-                    导入
-                  </button>
-                  <input
-                    ref={importRef}
-                    type="file"
-                    accept="application/json,.json"
-                    hidden
-                    onChange={onImportFile}
-                  />
+                  {/* 公开演示禁止导入：真实档案一进来就人人可见，服务端同样会拒绝。 */}
+                  {snap.authMode === "public-demo" ? null : (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={pending}
+                      onClick={() => importRef.current?.click()}
+                    >
+                      导入
+                    </button>
+                  )}
+                  {snap.authMode === "public-demo" ? null : (
+                    <input
+                      ref={importRef}
+                      type="file"
+                      accept="application/json,.json"
+                      hidden
+                      onChange={onImportFile}
+                    />
+                  )}
                 </div>
+                {snap.authMode === "public-demo" ? (
+                  <p className="error">公开演示不能导入数据：患者姓名会公开可见。真实资料请使用受保护的站点。</p>
+                ) : null}
                 <p className="muted">
                   {snap.lastExportAt
                     ? `上次导出：${new Date(snap.lastExportAt).toLocaleString("zh-CN", { hour12: false })}`

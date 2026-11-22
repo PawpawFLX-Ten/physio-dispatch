@@ -9,6 +9,7 @@ import {
   sanitizeLinkedTargets,
 } from "../shared/equipment.js"
 import { sanitizePairings } from "../shared/pairings.js"
+import { canonicalTodayMarks, withoutTodayMarkFields } from "../shared/today-marks.js"
 import { instructionFields } from "../shared/workflow.js"
 
 export function id() {
@@ -47,6 +48,7 @@ export function normalizeSide(side) {
 // 新设备字段进入工作签名：离开病人页时才能判断器械/参数/关联目标是否改过。
 // 参数对象按 key 排序，避免只是对象插入顺序不同就误报“偏离病症”。
 export function workSignature(item) {
+  // 今天的疼和限制记在当日条目上，不进这项签名，改它们不算偏离病症手法。
   const parameters =
     item.parameters && typeof item.parameters === "object" && !Array.isArray(item.parameters)
       ? Object.fromEntries(Object.keys(item.parameters).sort().map((key) => [key, item.parameters[key]]))
@@ -102,14 +104,14 @@ function sanitizeItemEquipment(item, technique) {
 // 病症档案项与今日项共用这层清洗；side=null 是合法旧数据，不在这里强补侧别。
 function sanitizeConditionItem(item) {
   const technique = TECHNIQUES.some((row) => row.id === item.technique) ? item.technique : "massage"
-  return {
+  return withoutTodayMarkFields({
     ...item,
     ...instructionFields(item),
     side: normalizeSide(item.side),
     technique,
     dose: clampDose(technique, item.dose),
     ...sanitizeItemEquipment(item, technique),
-  }
+  })
 }
 
 export function fail(status, message) {
@@ -201,8 +203,10 @@ function sanitizePatient(patient, staffIds) {
 }
 
 // 日条目内部（导入路径用）：数组字段补齐；认不出的手法/方向换成默认；派工只留名单里的人。
-export function sanitizeDayEntry(entry, staffIds) {
-  return {
+export function sanitizeDayEntry(entry, staffIds, authMode) {
+  // 规范形：没有标记就不带 todayMarks 字段，否则重启重载会补空数组、导出前后不一致。
+  const marks = canonicalTodayMarks(entry.todayMarks, authMode)
+  const sanitized = {
     id: entry.id,
     patientId: entry.patientId,
     conditionIds: (Array.isArray(entry.conditionIds) ? entry.conditionIds : []).filter(
@@ -244,9 +248,11 @@ export function sanitizeDayEntry(entry, staffIds) {
         }
       }),
   }
+  if (marks) sanitized.todayMarks = marks
+  return sanitized
 }
 
-export function sanitizeState(data) {
+export function sanitizeState(data, authMode) {
   if (!data || typeof data !== "object" || Array.isArray(data)) fail(400, "这份文件不是治疗室数据")
   const staff = (Array.isArray(data.staff) ? data.staff : []).map(sanitizeStaff).filter(Boolean)
   if (!staff.length) fail(400, "这份文件里没有名单")
@@ -292,7 +298,7 @@ export function sanitizeState(data) {
               typeof entry.patientId === "string" &&
               patientIds.has(entry.patientId),
           )
-          .map((entry) => sanitizeDayEntry(entry, staffIds)),
+          .map((entry) => sanitizeDayEntry(entry, staffIds, authMode)),
       }
     }
   }
@@ -312,7 +318,7 @@ export function sanitizeState(data) {
 // 磁盘读回来的数据只做「形状扶正」：不删还看得懂的历史，只补上会让读侧崩掉的洞
 // （数组字段缺失、条目/项不是对象），并顺手扔掉已废弃的 passphrase 字段。
 // 跟导入用的 sanitizeState 分工：这里宁可保数据，那里宁可保干净。
-export function normalizeLoadedState(data) {
+export function normalizeLoadedState(data, authMode) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null
   if (!Array.isArray(data.staff) || !Array.isArray(data.patients)) return null
   const staffIds = new Set(
@@ -324,21 +330,28 @@ export function normalizeLoadedState(data) {
       days[key] = {
         entries: (Array.isArray(day?.entries) ? day.entries : [])
           .filter((entry) => entry && typeof entry === "object")
-          .map((entry) => ({
-            ...entry,
-            conditionIds: Array.isArray(entry.conditionIds)
-              ? entry.conditionIds.filter((row) => typeof row === "string")
-              : [],
-            items: Array.isArray(entry.items)
-              ? entry.items
-                  .filter((row) => row && typeof row === "object")
-                  .map((row) => ({
-                    ...row,
-                    ...sanitizeStartedFields(row, staffIds),
-                    ...sanitizeItemEquipment(row, row.technique),
-                  }))
-              : [],
-          })),
+          .map((entry) => {
+            // 和 sanitizeDayEntry 同一个规范形：没有标记就不带字段，重载前后导出才一致。
+            const { todayMarks: rawMarks, ...rest } = entry
+            const marks = canonicalTodayMarks(rawMarks, authMode)
+            const next = {
+              ...rest,
+              conditionIds: Array.isArray(entry.conditionIds)
+                ? entry.conditionIds.filter((row) => typeof row === "string")
+                : [],
+              items: Array.isArray(entry.items)
+                ? entry.items
+                    .filter((row) => row && typeof row === "object")
+                    .map((row) => withoutTodayMarkFields({
+                      ...row,
+                      ...sanitizeStartedFields(row, staffIds),
+                      ...sanitizeItemEquipment(row, row.technique),
+                    }))
+                : [],
+            }
+            if (marks) next.todayMarks = marks
+            return next
+          }),
       }
     }
   }
@@ -352,25 +365,33 @@ export function normalizeLoadedState(data) {
         name: String(patient.name ?? ""),
         conditions: (Array.isArray(patient.conditions) ? patient.conditions : [])
           .filter((condition) => condition && typeof condition === "object")
-          .map((condition) => ({
-            ...condition,
-            items: Array.isArray(condition.items)
-              ? condition.items
-                  .filter((row) => row && typeof row === "object")
-                  .map((row) => ({ ...row, ...sanitizeItemEquipment(row, row.technique) }))
-              : [],
-          })),
+          .map((condition) => {
+            const next = {
+              ...condition,
+              items: Array.isArray(condition.items)
+                ? condition.items
+                    .filter((row) => row && typeof row === "object")
+                    .map((row) => withoutTodayMarkFields({ ...row, ...sanitizeItemEquipment(row, row.technique) }))
+                : [],
+            }
+            delete next.todayMarks
+            return next
+          }),
       })),
     templates: (Array.isArray(data.templates) ? data.templates : [])
       .filter((template) => template && typeof template === "object")
-      .map((template) => ({
-        ...template,
-        items: Array.isArray(template.items)
-          ? template.items
-              .filter((row) => row && typeof row === "object")
-              .map((row) => ({ ...row, ...sanitizeItemEquipment(row, row.technique) }))
-          : [],
-      })),
+      .map((template) => {
+        const next = {
+          ...template,
+          items: Array.isArray(template.items)
+            ? template.items
+                .filter((row) => row && typeof row === "object")
+                .map((row) => withoutTodayMarkFields({ ...row, ...sanitizeItemEquipment(row, row.technique) }))
+            : [],
+        }
+        delete next.todayMarks
+        return next
+      }),
     days,
     lastExportAt: typeof data.lastExportAt === "string" ? data.lastExportAt : null,
     pairings:

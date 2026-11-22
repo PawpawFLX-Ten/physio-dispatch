@@ -38,9 +38,11 @@ function asyncRoute(handler) {
   return (req, res) => {
     // handler 同步执行，save() 触发的 SSE 广播能在这里读到这次是谁改的。
     currentOrigin = String(req.body?.deviceId || req.query?.deviceId || "")
+    // 写操作统一走事务边界：保存失败（磁盘满等）时内存也回到操作前，不广播半套改动。
+    const mutating = req.method !== "GET" || req.path === "/api/data/export"
     try {
-      const body = handler(req)
-      res.json(body)
+      const outcome = store.run(() => handler(req), { mutating })
+      res.json(outcome.body)
     } catch (error) {
       if (error.status) {
         res.status(error.status).json({ error: error.message || "未能保存" })
@@ -115,6 +117,7 @@ app.post(
 )
 app.post("/api/entries/:id/items/restore", asyncRoute((req) => store.restoreItem({ ...req.body, entryId: req.params.id })))
 app.patch("/api/entries/:id/items/:itemId", asyncRoute((req) => store.patchItem({ ...req.body, entryId: req.params.id, itemId: req.params.itemId })))
+app.post("/api/entries/:id/today-mark", asyncRoute((req) => store.setTodayMark({ ...req.body, entryId: req.params.id })))
 app.delete("/api/entries/:id/items/:itemId", asyncRoute((req) => store.removeItem({ deviceId: req.body?.deviceId || req.query?.deviceId, entryId: req.params.id, itemId: req.params.itemId })))
 app.post("/api/entries/:id/reorder", asyncRoute((req) => store.reorder({ ...req.body, entryId: req.params.id })))
 app.post("/api/entries/:id/assign-all", asyncRoute((req) => store.assignAll({ ...req.body, entryId: req.params.id })))
@@ -177,7 +180,8 @@ app.get("/api/data/export", (req, res) => {
   // 触发的 SSE 广播得带上 origin，免得导出者自己也被白拉一遍。
   currentOrigin = String(req.query.deviceId || "")
   try {
-    const data = store.exportData(currentOrigin)
+    // 导出也写盘（lastExportAt）：同样走事务边界，写失败就当没导出。
+    const data = store.run(() => store.exportData(currentOrigin), { mutating: true }).body
     res.setHeader("Content-Disposition", `attachment; filename="clinic-${todayKey()}.json"`)
     res.json(data)
   } catch (error) {

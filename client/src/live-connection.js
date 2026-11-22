@@ -1,5 +1,5 @@
 // 局域网保持 SSE；云端使用 Durable Object 可休眠 WebSocket，避免空闲长连接持续占用计算。
-export function openLiveConnection({ cloud, onMessage, onState, onOpen }) {
+export function openLiveConnection({ cloud, onMessage, onState, onOpen, onAuthLost }) {
   if (!cloud) {
     let source
     try { source = new EventSource("/api/events") } catch { onState(false); return undefined }
@@ -34,7 +34,14 @@ export function openLiveConnection({ cloud, onMessage, onState, onOpen }) {
       lastSeen = Date.now()
       if (event.data !== "pong") onMessage(event.data)
     }
-    socket.onclose = disconnected
+    // 4001 = 服务端判定会话过期/登录方式变化：交给上层进入登录恢复，不再盲目重连。
+    socket.onclose = (event) => {
+      if (event?.code === 4001 && !closed) {
+        onAuthLost?.()
+        return
+      }
+      disconnected()
+    }
     socket.onerror = () => { onState(false); socket.close() }
   }
   function disconnected() {

@@ -12,11 +12,13 @@ import {
 } from "../shared/catalog.js"
 import {
   chooseEquipmentUnitId,
+  equipmentParameterProblems,
   equipmentTypeById,
   equipmentUnitById,
   exerciseTemplateById,
   sanitizeEquipmentParameters,
 } from "../shared/equipment.js"
+import { parseTodayMark, sanitizeTodayMarks, todayMarkKey } from "../shared/today-marks.js"
 import { assertExpectedVersion, bumpEntryVersion, fail, id, normalizeSide, todayKey } from "./helpers.js"
 import { instructionFields } from "../shared/workflow.js"
 
@@ -256,9 +258,30 @@ function touchDiverged(entry) {
 }
 
 export const entryMethods = {
+  // 短窗口内容幂等：同一台手机半分钟内重复提交完全相同的新建（超时重试、双击），
+  // 直接返回已建好的那条，不再建第二个同名病人。
+  recentCreateHit(deviceId, key) {
+    const hit = this.recentCreates?.get(`${deviceId}|${key}`)
+    if (!hit || Date.now() - hit.at > 30_000) return null
+    if (!this.todayRecord().entries.some((entry) => entry.id === hit.entryId)) return null
+    return hit.entryId
+  },
+
+  rememberCreate(deviceId, key, entryId) {
+    if (!this.recentCreates) this.recentCreates = new Map()
+    if (this.recentCreates.size > 64) {
+      const now = Date.now()
+      for (const [k, hit] of this.recentCreates) if (now - hit.at > 30_000) this.recentCreates.delete(k)
+    }
+    this.recentCreates.set(`${deviceId}|${key}`, { at: Date.now(), entryId })
+  },
+
   createPatient({ deviceId, name, conditionName }) {
     this.requireStaff(deviceId)
     if (!name?.trim() || !conditionName?.trim()) fail(400, "请填写病人姓名和病症")
+    const contentKey = `patient|${name.trim()}|${conditionName.trim()}`
+    const recent = this.recentCreateHit(deviceId, contentKey)
+    if (recent) return this.entryView(deviceId, recent)
     const condition = {
       id: id(),
       name: conditionName.trim(),
@@ -272,6 +295,7 @@ export const entryMethods = {
     const entry = this.makeEntry(patient, [condition.id], condition.id)
     this.day().entries.push(entry)
     this.save()
+    this.rememberCreate(deviceId, contentKey, entry.id)
     this.audit(deviceId, "新建病人", { 病人: patient.name, 病症: condition.name })
     return this.entryView(deviceId, entry.id)
   },
@@ -739,6 +763,14 @@ export const entryMethods = {
       if (!execution.canExecute) fail(409, execution.reason)
     }
 
+    // 设备任务统一状态机：所有入口（我的任务、病人整单、API）都必须先「开始」再「完成」，
+    // 两次真实点击不能合并，也不能跳过开始直接完成。
+    const equipmentTask = item.technique === "equipment" || Boolean(item.equipmentTypeId)
+    if (patch.done === true && !item.done && equipmentTask) {
+      if (patch.started === true) fail(409, "设备任务要先点「开始设备」，再点「完成」，不能一次完成")
+      if (!item.startedAt) fail(409, "设备任务要先开始使用，完成时会自动释放机台")
+    }
+
     if (hasOwn(patch, "started") && typeof patch.started !== "boolean") fail(400, "开始状态格式不对")
     if (hasOwn(patch, "technique") && !TECHNIQUES.some((row) => row.id === patch.technique)) {
       fail(400, "手法不对")
@@ -790,6 +822,9 @@ export const entryMethods = {
         fail(400, "设备参数格式不对")
       }
       const type = equipmentTypeById(candidate.equipmentTypeId)
+      // 用户手改参数严格按 schema 范围校验：超范围直接报错，不静默钳成另一个值。
+      const problems = equipmentParameterProblems(candidate.equipmentTypeId, patch.parameters)
+      if (problems.length) fail(400, problems.join("；"))
       const merged = {
         ...(candidate.parameters && typeof candidate.parameters === "object" ? candidate.parameters : {}),
         ...patch.parameters,
@@ -910,6 +945,42 @@ export const entryMethods = {
     bumpEntryVersion(entry)
     this.save()
     this.audit(deviceId, "改一项", { 项: targetTitle(item.targetId, item.side || null), 改动: patch })
+    return this.entryView(deviceId, entry.id)
+  },
+
+  // 只写在今天这一单上，按目标加侧别。不回写病症，也不把病症标成改过手法。
+  setTodayMark({ deviceId, entryId, targetId, side, pain, limits, note, expectedVersion }) {
+    this.requireStaff(deviceId)
+    const entry = this.entryById(entryId)
+    if (this.authMode === "public-demo") return this.entryView(deviceId, entry.id)
+    assertExpectedVersion(entry, expectedVersion)
+    const parsed = parseTodayMark({ targetId, side, pain, limits, note })
+    if (!parsed) fail(400, "这个位置不能记今天的情况")
+    const marks = sanitizeTodayMarks(entry.todayMarks, this.authMode)
+    const key = todayMarkKey(parsed.targetId, parsed.side)
+    const next = marks.filter((mark) => todayMarkKey(mark.targetId, mark.side) !== key)
+    if (!parsed.empty) {
+      next.push({
+        targetId: parsed.targetId,
+        side: parsed.side,
+        pain: parsed.pain,
+        limits: parsed.limits,
+        note: parsed.note,
+      })
+    }
+    if (JSON.stringify(marks) === JSON.stringify(next)) return this.entryView(deviceId, entry.id)
+    // 清掉最后一条时字段整个拿掉，落盘保持「有标记才有 todayMarks」的规范形。
+    if (next.length) entry.todayMarks = next
+    else delete entry.todayMarks
+    bumpEntryVersion(entry)
+    this.save()
+    this.audit(deviceId, "记下今天", {
+      位置: targetTitle(parsed.targetId, parsed.side),
+      疼: parsed.pain == null ? "" : parsed.pain,
+      限制: parsed.limits.join("、"),
+      // 一句话是争议时最要紧的内容，和「改一项」记完整 patch 一样进留痕。
+      话: parsed.note,
+    })
     return this.entryView(deviceId, entry.id)
   },
 

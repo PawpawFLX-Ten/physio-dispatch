@@ -10,7 +10,7 @@ import { fail, todayKey } from "../server/helpers.js"
 export class ClinicRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env)
-    this.store = new DurableClinicStore(ctx.storage)
+    this.store = new DurableClinicStore(ctx.storage, { authMode: authMode(env) })
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"))
   }
 

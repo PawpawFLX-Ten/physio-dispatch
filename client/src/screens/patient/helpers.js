@@ -169,23 +169,32 @@ function comparableParameter(field, value) {
 }
 
 // 表单草稿 → 可提交数值；同时判断是否与当前项不同。invalid 时按钮禁用，不发 patch。
+// 超出 schema 范围的数字直接判 invalid 并给出具体范围：确认值必须等于实际保存值，
+// 不能让服务端把 999 钳成上限后还报「保存成功」。
 export function equipmentParameterDraftState(item, type, draft) {
   const fields = equipmentParameterFields(type)
   const values = {}
-  let invalid = false
+  const problems = []
   for (const field of fields) {
     const raw = draft?.[field.key]
     if (field.type === "number") {
       if (raw === "" || raw === null || raw === undefined || !Number.isFinite(Number(raw))) {
-        invalid = true
+        problems.push(`「${field.label}」要填数字`)
         continue
       }
-      values[field.key] = Number(raw)
+      const number = Number(raw)
+      const min = Number.isFinite(field.min) ? field.min : -Infinity
+      const max = Number.isFinite(field.max) ? field.max : Infinity
+      if (number < min || number > max) {
+        problems.push(`「${field.label}」要在 ${min}–${max}${field.unit ? ` ${field.unit}` : ""} 之间`)
+        continue
+      }
+      values[field.key] = number
     } else if (field.type === "select") {
       const options = parameterOptionValues(field)
       const value = raw === "" || raw === null || raw === undefined ? String(field.default ?? "") : String(raw)
       if (options.length && !options.includes(value)) {
-        invalid = true
+        problems.push(`「${field.label}」的选项不对`)
         continue
       }
       values[field.key] = value
@@ -195,11 +204,12 @@ export function equipmentParameterDraftState(item, type, draft) {
       values[field.key] = raw
     }
   }
+  const invalid = problems.length > 0
   const current = buildEquipmentParameterDraft(item, type)
   const changed = !invalid && fields.some(
     (field) => comparableParameter(field, values[field.key]) !== comparableParameter(field, current[field.key]),
   )
-  return { fields, values: invalid ? null : values, invalid, changed }
+  return { fields, values: invalid ? null : values, invalid, problems, changed }
 }
 
 // 选设备时还没入库：把 schema 默认值显示出来，和服务端稍后实际落库的值一致。

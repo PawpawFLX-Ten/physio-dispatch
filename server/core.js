@@ -14,6 +14,8 @@ export class ClinicCore {
     this.listeners = new Set()
     this.byPatient = new Map()
     this.indexedDays = ""
+    // 新建病人/模板建档的短窗口幂等缓存（内存即可：只挡同进程内的超时重试）。
+    this.recentCreates = new Map()
   }
 
   subscribe(listener) {
@@ -24,6 +26,22 @@ export class ClinicCore {
   emitChange() {
     for (const listener of this.listeners) {
       try { listener() } catch { /* 通知失败不影响已保存的数据 */ }
+    }
+  }
+
+  // 局域网版的事务边界：业务改动 + 落盘要么都成，要么内存也回到操作前，
+  // 广播（emitChange 在 save 末尾）只在真正写成功后发出。
+  // 云端 DurableClinicStore 用自己的 storage.transactionSync 实现覆盖这一份。
+  run(handler, { mutating = false } = {}) {
+    if (!mutating) return { body: handler(), changed: false, sequence: 0, by: "" }
+    const before = structuredClone(this.state)
+    try {
+      const body = handler()
+      return { body, changed: true, sequence: 0, by: "" }
+    } catch (error) {
+      this.state = before
+      this.rebuildDayIndex()
+      throw error
     }
   }
 

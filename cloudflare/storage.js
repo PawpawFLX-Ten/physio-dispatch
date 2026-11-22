@@ -29,7 +29,7 @@ export function encodeRecords(state) {
   return rows
 }
 
-export function decodeRecords(rows) {
+export function decodeRecords(rows, authMode) {
   if (!rows.size) return emptyState()
   const get = (key) => {
     if (!rows.has(key)) fail(500, "云端数据不完整，请联系维护者恢复备份")
@@ -42,7 +42,7 @@ export function decodeRecords(rows) {
     patients: meta.patients.map((id) => get(`p:${id}`)),
     templates: meta.templates.map((id) => get(`t:${id}`)),
     days: Object.fromEntries(meta.days.map(([day, ids]) => [day, { entries: ids.map((id) => get(`e:${day}:${id}`)) }])),
-  })
+  }, authMode)
   if (!state) fail(500, "云端数据无法读取，请恢复备份")
   return state
 }
@@ -60,9 +60,10 @@ export function splitSnapshot(text, size = 16000) {
 }
 
 export class DurableClinicStore extends ClinicCore {
-  constructor(storage) {
+  constructor(storage, options = {}) {
     super()
     this.storage = storage
+    this.authMode = typeof options.authMode === "string" ? options.authMode : ""
     this.sql = storage.sql
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS records (key TEXT PRIMARY KEY, json TEXT NOT NULL);
@@ -73,7 +74,7 @@ export class DurableClinicStore extends ClinicCore {
       CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, email TEXT NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
     `)
     this.records = new Map(this.sql.exec("SELECT key, json FROM records").toArray().map((row) => [row.key, row.json]))
-    this.state = decodeRecords(this.records)
+    this.state = decodeRecords(this.records, this.authMode)
     this.rebuildDayIndex()
     this.dirty = false
     this.pendingAudit = []
@@ -183,7 +184,8 @@ export class DurableClinicStore extends ClinicCore {
     this.requireStaff(deviceId)
     if (expectedSequence !== this.sequence) fail(409, "备份列表加载后又有人修改数据，请刷新列表再恢复")
     const data = this.readBackup(deviceId, backupId)
-    const result = this.importData({ deviceId, data })
+    // 恢复的是这份云端数据自己的备份，不受公开演示的导入禁令限制。
+    const result = this.importData({ deviceId, data }, { internal: true })
     this.audit(deviceId, "恢复云端备份", { backupId })
     return result
   }

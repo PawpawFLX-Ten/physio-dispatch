@@ -117,7 +117,11 @@ export function EquipmentEditor({
           <p className="patient-label">参数</p>
           <div className="patient-equipment-fields">
             {state.fields.map((field) => {
-              const label = `${field.label}${field.unit ? `（${field.unit}）` : ""}`
+              // 数字字段把允许范围直接写进标签：输入前就知道界，不用等报错。
+              const range = field.type === "number" && Number.isFinite(field.min) && Number.isFinite(field.max)
+                ? `${field.min}–${field.max}`
+                : ""
+              const label = `${field.label}${range || field.unit ? `（${[range, field.unit].filter(Boolean).join(" ")}）` : ""}`
               if (field.type === "select") {
                 return (
                   <label key={field.key} className="patient-equipment-field">
@@ -157,9 +161,13 @@ export function EquipmentEditor({
             })}
           </div>
           {state.invalid ? (
-            <p className="patient-equipment-error" role="alert">
-              请填写有效的参数值
-            </p>
+            <div className="patient-equipment-error" role="alert">
+              {state.problems?.length ? (
+                state.problems.map((problem) => <p key={problem}>{problem}</p>)
+              ) : (
+                <p>请填写有效的参数值</p>
+              )}
+            </div>
           ) : null}
           <button
             type="button"

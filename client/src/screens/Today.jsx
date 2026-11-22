@@ -14,7 +14,16 @@ function myTaskKey(task) {
   return task?.itemId || task?.id || `${task?.entryId}:${task?.order}`
 }
 
-export function Today({ snap, live, changedBy, onRefresh, onSnap, onOpen }) {
+// 撞单自动重试的安全阀：设备任务必须已开始使用；这一项的工作内容
+// （剂量/手法/侧别/设备/参数）被别人改过就停手，让用户看清楚再完成。
+function canAutoComplete(item, knownSig) {
+  if (!item || item.done || item.canExecute === false) return false
+  if ((item.technique === "equipment" || item.equipmentTypeId) && !item.startedAt) return false
+  if (knownSig != null && item.workSig != null && item.workSig !== knownSig) return false
+  return true
+}
+
+export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, onOpen }) {
   const today = snap.today || []
   const patients = snap.patients || []
   const activePatients = useMemo(() => patients.filter((patient) => !patient.archived), [patients])
@@ -98,12 +107,14 @@ export function Today({ snap, live, changedBy, onRefresh, onSnap, onOpen }) {
   }
 
   function choosePatient(patient) {
+    // 今天已有的病人，点名字永远只打开那张单；加病症用行内单独的「加病症」按钮，
+    // 不能因为名单里多了几条病症就把别人的单悄悄改了。
     const existing = todayByPatient.get(patient.id)
-    const extra = extraConditions(patient)
-    if (existing && extra.length === 0) {
+    if (existing) {
       onOpen(existing.id)
       return
     }
+    const extra = extraConditions(patient)
     if (extra.length === 0) {
       setActiveId(patient.id)
       setError("这个病人还没有病症")
@@ -229,12 +240,12 @@ export function Today({ snap, live, changedBy, onRefresh, onSnap, onOpen }) {
         onSnap(next)
       })
       .catch(async (err) => {
-        // 409 多半是两台手机同时动了同一张单：重拉一遍，这项还开着、还归自己就自动再试一次，
-        // 最高频的动作不该被冲突打断。重拉或重试都不成才把错误亮出来。
+        // 409 多半是两台手机同时动了同一张单：重拉一遍，这项还开着、还归自己、
+        // 而且内容没被别人改过（别人把 8 分钟改成 20 分钟就不能替用户完成）才自动再试一次。
         try {
           const fresh = await api.entry(entry.id)
           const item = fresh.entry?.items?.find((row) => row.id === entry.mineNextId)
-          if (item && !item.done && (!multi || item.assigneeId === snap.me?.id)) {
+          if (canAutoComplete(item, entry.mineNextSig) && (!multi || item.assigneeId === snap.me?.id)) {
             const next = await api.patchItem(entry.id, entry.mineNextId, { done: true }, fresh.entry?.version)
             onSnap(next)
             return
@@ -263,11 +274,11 @@ export function Today({ snap, live, changedBy, onRefresh, onSnap, onOpen }) {
     } catch (err) {
       const starting = patch.started === true
       if (err?.status === 409 && patch.done === true) {
-        // 撞单先重拉：同一项还开着就自动重试一次；否则按原错误常驻显示。
+        // 撞单先重拉：同一项还开着、内容没被别人改过才自动重试一次；否则按原错误常驻显示。
         try {
           const fresh = await api.entry(task.entryId)
           const item = fresh.entry?.items?.find((row) => row.id === itemId)
-          if (item && !item.done && (snap.solo || item.assigneeId === snap.me?.id) && item.canExecute !== false) {
+          if (canAutoComplete(item, task.workSig) && (snap.solo || item.assigneeId === snap.me?.id)) {
             const next = await api.patchItem(task.entryId, itemId, patch, fresh.entry?.version)
             onSnap(next)
             return true
@@ -393,7 +404,9 @@ export function Today({ snap, live, changedBy, onRefresh, onSnap, onOpen }) {
         {live === false ? (
           <p className="today-offline" role="status">连接断了，正在重连…恢复后自动刷新</p>
         ) : null}
-        {changedBy ? <p className="today-changedby" role="status">{`${changedBy} 刚改过，已更新`}</p> : null}
+        {syncNotice ? (
+          <p className={`today-changedby${syncPhase === "failed" ? " is-failed" : ""}`} role="status" aria-live="polite">{syncNotice}</p>
+        ) : null}
         {/* 单人房间也要有「我的任务」，但派工语义不存在，所以隐藏按人和移交。 */}
         <div className="today-tabs" role="tablist" aria-label="今日单视图">
           <button
@@ -732,7 +745,9 @@ export function Today({ snap, live, changedBy, onRefresh, onSnap, onOpen }) {
                 {shownPatients.map((patient) => {
                   const conditions = patient.conditions || []
                   const extra = extraConditions(patient)
-                  const expanded = activeId === patient.id && extra.length > 1
+                  const inToday = todayByPatient.has(patient.id)
+                  // 今天已有的病人：点名字只打开；勾选清单只能从「加病症」按钮展开。
+                  const expanded = activeId === patient.id && extra.length > (inToday ? 0 : 1)
                   const lastDay = lastDayLabel(patient)
                   return (
                     <div key={patient.id} className="patient-block">
@@ -745,6 +760,24 @@ export function Today({ snap, live, changedBy, onRefresh, onSnap, onOpen }) {
                         )}
                         {lastDay ? <span className="patient-last">{lastDay}</span> : null}
                       </button>
+                      {inToday && extra.length ? (
+                        <button
+                          type="button"
+                          className="today-repeat"
+                          disabled={pending}
+                          onClick={() => {
+                            if (expanded) {
+                              setActiveId(null)
+                              return
+                            }
+                            setActiveId(patient.id)
+                            setChecked([])
+                            setError("")
+                          }}
+                        >
+                          {expanded ? "收起病症勾选" : `加${extra.length}条病症（不打开病人页）`}
+                        </button>
+                      ) : null}
                       {patient.lastSummary ? (
                         <p className="patient-last-summary">{`上次做了：${patient.lastSummary}`}</p>
                       ) : null}
