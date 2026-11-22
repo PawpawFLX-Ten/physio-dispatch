@@ -210,9 +210,12 @@ try {
   await clickButton(page, "冲击波")
   await waitGone(page, "选择设备或动作")
   await waitText(page, ["冲击波 1 号机", "脉冲次数 2000 次"])
+  // 加完一项设备自动回手工模式：再点人体按普通加项解释，下次要选设备得重新切「设备」。
+  await waitText(page, ["手动"])
   console.log("1 设备模式主诉区域添加冲击波：通过")
 
   // 动作模板：一个设备动作关联多个人体目标。
+  await clickButton(page, "设备")
   await tapBody(page, "quad", Math.PI)
   await waitText(page, ["选择设备或动作", "弹力带终末伸膝"])
   await clickButton(page, "弹力带终末伸膝")

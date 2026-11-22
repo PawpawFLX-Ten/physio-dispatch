@@ -14,7 +14,7 @@ import {
   techniqueLabel,
 } from "@shared/catalog.js"
 import { highlightTargets, itemsOnSpot } from "@shared/body-marks.js"
-import { findTodayMark, painByOrder } from "@shared/today-marks.js"
+import { findTodayMark, painByOrder, parseTodayMark } from "@shared/today-marks.js"
 import { instructionFields } from "@shared/workflow.js"
 import { useBackLayer } from "../back-layer.js"
 // 人体舞台单独成包：Three.js 和模型加载逻辑只在真正展开人体时下载；
@@ -677,7 +677,11 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       success: `已加 ${label || "设备项"}`,
       fail: "未能保存",
     }).then((ok) => {
-      if (ok) setEquipmentTarget(null)
+      // 设备加完自动回手工模式：下一次点人体含义不变，不会又弹一次设备选择。
+      if (ok) {
+        setEquipmentTarget(null)
+        setAddMode("manual")
+      }
     })
   }
 
@@ -697,6 +701,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       setEquipmentTarget(null)
       setReplacingItemId(null)
       setActiveItemId(null)
+      setAddMode("manual")
     })
   }
 
@@ -887,6 +892,13 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     : null
   const activeEquipment = Boolean(activeItem && isEquipmentItem(activeItem))
   const activeLinkedTitles = activeEquipment ? linkedTargetTitles(activeItem) : []
+  // 项目卡里也能记今天的疼和限制，不依赖人体点选（设备模式、模型失败时同样可用）。
+  // 这里在早退之后，不能再用 hook：直接算，量很小。
+  const activeMarkTarget = (() => {
+    if (!activeItem) return null
+    const parsed = parseTodayMark({ targetId: activeItem.targetId, side: activeItem.side || null })
+    return parsed ? { targetId: parsed.targetId, side: parsed.side } : null
+  })()
   // 器械参数设备用 schema 表单，不再显示不适用的组次；手工项仍保留分钟剂量。
   const showActiveDose = !activeEquipment || activeEquipmentType?.doseMode === "setsReps"
   const activeEquipmentEditorKey = activeItem
@@ -1622,6 +1634,23 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
               </button>
             ))}
           </div>
+          {!publicDemo && activeMarkTarget ? (
+            <details
+              className="patient-instructions-details"
+              open={Boolean(findTodayMark(entry.todayMarks, activeMarkTarget.targetId, activeMarkTarget.side)) || undefined}
+            >
+              <summary>今天：疼痛与限制</summary>
+              <TodayMarkEditor
+                key={`${activeMarkTarget.targetId}:${activeMarkTarget.side || "mid"}`}
+                mark={findTodayMark(entry.todayMarks, activeMarkTarget.targetId, activeMarkTarget.side)}
+                pending={pending}
+                onSave={(draft) => mutate(
+                  () => withVersion((v) => api.setTodayMark(entryId, { ...activeMarkTarget, ...draft }, v)),
+                  { success: "已记下今天", fail: "未能保存" },
+                )}
+              />
+            </details>
+          ) : null}
           {activeEquipment ? (
             <EquipmentEditor
               key={activeEquipmentEditorKey}
@@ -1764,6 +1793,8 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
           onClose={() => {
             setEquipmentTarget(null)
             setReplacingItemId(null)
+            // 取消设备选择也回手工模式：下一次点人体按普通加项解释。
+            setAddMode("manual")
           }}
         />
       ) : null}

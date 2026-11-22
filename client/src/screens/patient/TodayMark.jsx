@@ -1,11 +1,7 @@
 import { useState } from "react"
 import { TODAY_LIMITS, TODAY_NOTE_MAX } from "@shared/today-marks.js"
 
-function stepPain(pain, dir) {
-  if (dir > 0) return pain == null ? 0 : Math.min(10, pain + 1)
-  if (pain == null) return null
-  return pain <= 0 ? null : pain - 1
-}
+const PAIN_VALUES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
 export function TodayMarkEditor({ mark, pending, onSave }) {
   const [pain, setPain] = useState(mark?.pain ?? null)
@@ -20,13 +16,36 @@ export function TodayMarkEditor({ mark, pending, onSave }) {
 
   return (
     <div className="today-mark" data-today-mark="">
-      <p className="today-mark-label">今天</p>
-      <div className="today-mark-step">
-        <button type="button" aria-label="疼痛减轻" disabled={pending} onClick={() => setPain((current) => stepPain(current, -1))}>−</button>
-        <span className="today-pain-num" role="status" aria-label={pain == null ? "疼痛未记" : `疼痛 ${pain}`}>
-          {pain == null ? "—" : pain}
-        </span>
-        <button type="button" aria-label="疼痛加重" disabled={pending} onClick={() => setPain((current) => stepPain(current, 1))}>+</button>
+      <div className="today-mark-head">
+        <p className="today-mark-label">今天</p>
+        {/* 数字直接点选：疼 5 就点 5，不用连按五次加号。再点当前数字可清掉。 */}
+        <button
+          type="button"
+          className={pain == null ? "today-mark-clear is-on" : "today-mark-clear"}
+          aria-pressed={pain == null}
+          disabled={pending}
+          onClick={() => setPain(null)}
+        >
+          不计疼痛
+        </button>
+      </div>
+      <div className="today-mark-pain" role="group" aria-label="今天的疼痛 0 到 10">
+        {PAIN_VALUES.map((value) => {
+          const on = pain === value
+          return (
+            <button
+              key={value}
+              type="button"
+              className={on ? "is-on" : undefined}
+              aria-pressed={on}
+              aria-label={`疼痛 ${value}`}
+              disabled={pending}
+              onClick={() => setPain(on ? null : value)}
+            >
+              {value}
+            </button>
+          )
+        })}
       </div>
       <div className="today-mark-limits" role="group" aria-label="今天的限制">
         {TODAY_LIMITS.map((label) => {

@@ -190,6 +190,28 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
     prevMineCount.current = mineCount
   }, [today, multi])
 
+  // 前序完成、设备释放让原本等待的任务变成可执行：复用震动/横幅提醒一次，
+  // 不用人反复抬头看队列。自己完成后解锁下一项是预期内的，不提醒（多人时才震）。
+  const prevOpenKeys = useRef(null)
+  const prevExecKeys = useRef(null)
+  useEffect(() => {
+    const openKeys = new Set(myOpenTasks.map(myTaskKey))
+    const execKeys = new Set(myOpenTasks.filter((task) => task.canExecute !== false).map(myTaskKey))
+    const beforeOpen = prevOpenKeys.current
+    const beforeExec = prevExecKeys.current
+    prevOpenKeys.current = openKeys
+    prevExecKeys.current = execKeys
+    if (!multi || !beforeOpen || !beforeExec) return
+    const unlocked = [...execKeys].some((key) => !beforeExec.has(key) && beforeOpen.has(key))
+    if (!unlocked) return
+    if (typeof navigator.vibrate === "function") {
+      navigator.vibrate(60)
+    } else {
+      setBanner("有任务可以做了")
+      window.setTimeout(() => setBanner(""), 4000)
+    }
+  }, [myOpenTasks, multi])
+
   // 行内完成：只锁正在做的那一行（别的行照常点），返回值就是最新视图，不再重拉一遍。
   const [busyEntryId, setBusyEntryId] = useState(null)
   const [busyTaskId, setBusyTaskId] = useState(null)
