@@ -19,7 +19,7 @@ import {
   sanitizeEquipmentParameters,
 } from "../shared/equipment.js"
 import { parseTodayMark, sanitizeTodayMarks, todayMarkKey } from "../shared/today-marks.js"
-import { assertExpectedVersion, bumpEntryVersion, fail, id, normalizeSide, todayKey } from "./helpers.js"
+import { assertExpectedVersion, bumpEntryVersion, entryVersion, fail, id, normalizeSide, todayKey } from "./helpers.js"
 import { instructionFields } from "../shared/workflow.js"
 
 // 下手项的部位必须真实存在；纯 site 仍只能作为主诉，kind=both 的区域可做设备/区域级下手项。
@@ -258,6 +258,88 @@ function touchDiverged(entry) {
 }
 
 export const entryMethods = {
+  // 撤销本设备最近一次批量操作（照旧/接未完/派发/套模板/移交），带版本保护：
+  // 别人改过、设备在使用中或超过 10 分钟都拒绝，绝不猜着回滚。
+  undoLastAction({ deviceId, token }) {
+    this.requireStaff(deviceId)
+    if (typeof token !== "string" || !token) fail(400, "缺少撤销标识")
+    const op = this.undoOps.get(deviceId)
+    if (!op || op.token !== token) fail(409, "这一步不能撤销了：已有更新的操作或标识不对")
+    if (Date.now() - op.at > 10 * 60_000) {
+      this.undoOps.delete(deviceId)
+      fail(409, "撤销时限已过（10 分钟），请手动调整")
+    }
+    const day = this.todayRecord()
+    const entry = day.entries.find((row) => row.id === op.entryId)
+
+    if (op.kind === "drop") {
+      if (!entry) {
+        // 已经不在今天：撤销的目标状态已达成，安静成功。
+        this.undoOps.delete(deviceId)
+        return this.view(deviceId)
+      }
+      if (entryVersion(entry) !== op.expectedVersion) fail(409, "别人刚改过这张单，不能自动撤销，请核对后再处理")
+      if (entry.items.some((item) => item.startedAt)) fail(409, "设备仍在使用，请先结束使用再撤销")
+      // 连档案一起撤的（从模板建档）：档案必须还是刚建出来的原样，动过就拒绝，不做部分回滚。
+      if (op.patientId) {
+        const patient = this.state.patients.find((row) => row.id === op.patientId)
+        const conditionItems = patient?.conditions[0]?.items || []
+        const pristine = patient
+          && patient.conditions.length === 1
+          && !patient.note
+          && !patient.archived
+          && !patient.lastAssigneeId
+          && entry.items.length === conditionItems.length
+          && conditionItems.every((item) => entry.items.some((row) => row.sourceItemId === item.id))
+        if (!pristine) fail(409, "这位病人的档案后来被用过，不能自动撤销建档，请手动处理")
+        day.entries = day.entries.filter((row) => row.id !== entry.id)
+        this.state.patients = this.state.patients.filter((row) => row.id !== patient.id)
+      } else {
+        day.entries = day.entries.filter((row) => row.id !== entry.id)
+      }
+    } else if (op.kind === "restore") {
+      if (!entry) fail(409, "这张单已不在今天，不能自动撤销")
+      if (entryVersion(entry) !== op.expectedVersion) fail(409, "别人刚改过这张单，不能自动撤销，请核对后再处理")
+      if (entry.items.some((item) => item.startedAt)) fail(409, "设备仍在使用，请先结束使用再撤销")
+      for (const key of ["items", "chiefSiteId", "chiefSide", "sequential", "lastCommandToken", "conditionIds", "focusConditionId"]) {
+        if (Object.prototype.hasOwnProperty.call(op.snapshot, key)) entry[key] = structuredClone(op.snapshot[key])
+      }
+      // 套模板时新建的病症：回滚今日单后已无引用，连档案一起收走；被其他天用过则保留。
+      if (op.removedConditionId) {
+        const patient = this.state.patients.find((row) => row.id === entry.patientId)
+        const condition = patient?.conditions.find((row) => row.id === op.removedConditionId)
+        if (condition && !this.conditionInUse(condition.id)) {
+          patient.conditions = patient.conditions.filter((row) => row.id !== condition.id)
+        }
+      }
+      bumpEntryVersion(entry)
+    } else if (op.kind === "reassign") {
+      // 只回滚仍是「移交后状态」的项：别人动过的保持现状，不猜。
+      let restored = 0
+      for (const change of op.changes) {
+        const target = day.entries.find((row) => row.id === change.entryId)
+        const item = target?.items.find((row) => row.id === change.itemId)
+        if (!item || item.done || item.assigneeId !== op.toStaffId) continue
+        item.assigneeId = op.fromStaffId
+        restored += 1
+        if (target && !op.bumped?.has(target.id)) { bumpEntryVersion(target); (op.bumped ||= new Set()).add(target.id) }
+      }
+      for (const patientId of op.patientIds || []) {
+        const patient = this.state.patients.find((row) => row.id === patientId)
+        if (patient && patient.lastAssigneeId === op.toStaffId) patient.lastAssigneeId = op.fromStaffId
+      }
+      if (!restored) fail(409, "移交后的项都已被别人改过，不能自动撤销")
+    } else {
+      fail(400, "未知的撤销类型")
+    }
+
+    this.undoOps.delete(deviceId)
+    this.save()
+    this.audit(deviceId, "撤销操作", { 内容: op.label || op.kind })
+    return this.view(deviceId)
+  },
+
+
   // 短窗口内容幂等：同一台手机半分钟内重复提交完全相同的新建（超时重试、双击），
   // 直接返回已建好的那条，不再建第二个同名病人。
   recentCreateHit(deviceId, key) {
@@ -278,13 +360,15 @@ export const entryMethods = {
 
   createPatient({ deviceId, name, conditionName }) {
     this.requireStaff(deviceId)
-    if (!name?.trim() || !conditionName?.trim()) fail(400, "请填写病人姓名和病症")
-    const contentKey = `patient|${name.trim()}|${conditionName.trim()}`
+    // 新病人只需姓名：病症名可留空（占位「新病症」），定了要治的地方后自动改成可读名字。
+    if (!name?.trim()) fail(400, "请填写病人姓名")
+    const firstConditionName = conditionName?.trim() || "新病症"
+    const contentKey = `patient|${name.trim()}|${firstConditionName}`
     const recent = this.recentCreateHit(deviceId, contentKey)
     if (recent) return this.entryView(deviceId, recent)
     const condition = {
       id: id(),
-      name: conditionName.trim(),
+      name: firstConditionName,
       chiefSiteId: null,
       chiefSide: null,
       fresh: true,
@@ -368,8 +452,12 @@ export const entryMethods = {
     }
     this.day().entries.push(entry)
     this.save()
+    // 照旧是直接完成的整单操作：带版本保护的短时撤销代替事前确认框。
+    const undoToken = this.registerUndo(deviceId, {
+      kind: "drop", entryId: entry.id, expectedVersion: entry.version, label: `照上次安排 ${patient.name}`,
+    })
     this.audit(deviceId, "照上次的单", { 病人: patient.name, 上次: prevDay })
-    return this.entryView(deviceId, entry.id)
+    return { ...this.entryView(deviceId, entry.id), undoToken }
   },
 
   // 把昨天未完成接进今天：只带未完成项与派工，不做完的项原样拷成已完成。
@@ -430,8 +518,11 @@ export const entryMethods = {
     }
     this.day().entries.push(entry)
     this.save()
+    const undoToken = this.registerUndo(deviceId, {
+      kind: "drop", entryId: entry.id, expectedVersion: entry.version, label: `接昨天未完成 ${patient.name}`,
+    })
     this.audit(deviceId, "接昨天未完成", { 病人: patient.name, 上次: prevDay, 项数: open.length })
-    return this.entryView(deviceId, entry.id)
+    return { ...this.entryView(deviceId, entry.id), undoToken }
   },
 
   // 「说一句」解析结果一次入库，省得一条一条点。
@@ -647,6 +738,11 @@ export const entryMethods = {
     const entry = this.entryById(entryId)
     entry.chiefSiteId = targetId
     entry.chiefSide = normalizeSide(side)
+    // 只输名字建的新病人病症还叫「新病症」：定了要治的地方后自动改成可读的名字（如「左膝」）。
+    if (entry.conditionIds.length === 1) {
+      const condition = this.condition(this.patient(entry.patientId), entry.conditionIds[0])
+      if (condition && condition.name === "新病症") condition.name = targetTitle(targetId, normalizeSide(side))
+    }
     touchDiverged(entry)
     bumpEntryVersion(entry)
     this.save()
@@ -1095,12 +1191,14 @@ export const entryMethods = {
     if (from.id === to.id) fail(400, "不能移交给自己")
 
     const changedPatients = new Set()
+    const handoffChanges = []
     let count = 0
     for (const entry of this.todayRecord().entries || []) {
       let changed = false
       for (const item of entry.items || []) {
         if (!item || item.done || item.assigneeId !== from.id) continue
         item.assigneeId = to.id
+        handoffChanges.push({ entryId: entry.id, itemId: item.id })
         changedPatients.add(entry.patientId)
         changed = true
         count += 1
@@ -1112,11 +1210,21 @@ export const entryMethods = {
       if (patient) patient.lastAssigneeId = to.id
     }
     this.save()
+    // 批量移交也带短时撤销：内容仍是移交后状态的项才回滚，别人动过的不猜。
+    const undoToken = this.registerUndo(deviceId, {
+      kind: "reassign",
+      fromStaffId: from.id,
+      toStaffId: to.id,
+      changes: handoffChanges,
+      patientIds: [...changedPatients],
+      label: `移交 ${from.name}→${to.name} ${count} 项`,
+    })
     this.audit(deviceId, "移交未完成", { 从: from.name, 到: to.name, 项数: count })
     // 用只读 todayRecord 遍历，count=0 时不会凭空建一个空天。
     return {
       ...this.view(deviceId),
       handoff: { fromStaffId: from.id, toStaffId: to.id, count },
+      undoToken,
     }
   },
 

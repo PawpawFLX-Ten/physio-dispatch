@@ -22,7 +22,8 @@ export function TodayHandoffSheet({ snap, group, onClose, onSnap, onDone }) {
     try {
       const result = await api.reassignOpen(group.staffId, person.id)
       onSnap(result)
-      onDone(result.handoff?.count ?? openCount)
+      // 把整份结果交给父层：移交数和撤销标识都在里面。
+      onDone(result)
     } catch (err) {
       setError(handoffError(err))
     } finally {

@@ -81,6 +81,8 @@ export const orderCommandMethods = {
     if (token !== input.token) fail(409, "安排或方案已变化，请重新预览后派发")
     if (draft.issues.length) fail(400, draft.issues.join("；"))
     const snapshot = structuredClone(this.state)
+    // 派发前的整单快照：确认后的短时撤销靠它回到派发前，不靠再问一遍确认框。
+    const prevEntry = previous ? structuredClone(previous) : null
     try {
       const patient = this.patient(input.patientId)
       const entry = previous || this.makeEntry(patient, patient.conditions.map((condition) => condition.id), patient.conditions.at(-1).id)
@@ -102,8 +104,16 @@ export const orderCommandMethods = {
       if (!previous) this.day().entries.push(entry)
       const result = this.entryView(input.deviceId, entry.id)
       this.save()
+      const undoToken = this.registerUndo(input.deviceId, prevEntry
+        ? {
+            kind: "restore", entryId: entry.id, expectedVersion: entryVersion(entry),
+            snapshot: prevEntry, label: `吩咐更新 ${patient.name}`,
+          }
+        : {
+            kind: "drop", entryId: entry.id, expectedVersion: entry.version, label: `吩咐安排 ${patient.name}`,
+          })
       this.audit(input.deviceId, "预览后派发", { 病人: patient.name, 改动: draft.changes })
-      return result
+      return { ...result, undoToken }
     } catch (error) {
       this.state = snapshot
       this.rebuildDayIndex()

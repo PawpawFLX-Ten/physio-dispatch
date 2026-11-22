@@ -82,11 +82,17 @@ try {
   const clinic = () => JSON.parse(fs.readFileSync(path.join(dataDir, "clinic.json")))
   const todays = () => clinic().days[todayKey()].entries
   async function command(page, name, text) {
-    await page.getByRole("button", { name: "吩咐", exact: true }).click()
-    await page.locator(".today-command-patient").filter({ hasText: name }).click()
+    await page.getByRole("button", { name: "安排", exact: true }).click()
+    // 面板保留草稿：上次选过的患者、口令和预览重开时都还在。
+    const row = page.locator(".today-command-patient").filter({ hasText: name })
+    if (await row.count()) await row.click()
+    else await page.getByRole("button", { name: "换病人", exact: true }).waitFor()
     await page.getByRole("textbox", { name: "输入吩咐" }).fill(text)
-    await page.getByRole("button", { name: "预览安排", exact: true }).click()
-    await page.getByRole("button", { name: "确认派发", exact: true }).waitFor()
+    const previewBtn = page.getByRole("button", { name: "预览安排", exact: true })
+    if (await previewBtn.count()) {
+      await previewBtn.click()
+      await page.getByRole("button", { name: "确认派发", exact: true }).waitFor()
+    }
   }
   const doc = await phone("doc")
   const text = "照上次，第二项改成五分钟，最后一项今天不做，交给小李"
@@ -105,6 +111,10 @@ try {
   await aidePage.getByRole("tab", { name: /我的任务/ }).click()
   const first = aidePage.locator(`.execution-card[data-item="${dispatched.items[0].id}"]`)
   await first.getByText("主治指定体位", { exact: false }).waitFor()
+  // 等待中的后续任务压成摘要行：先确认它显示等待原因，展开后验证按钮确实禁用。
+  const blockedLater = aidePage.locator(`.today-my-later[data-item="${waitingItems[1].id}"]`)
+  await blockedLater.getByText("等前一步", { exact: false }).waitFor()
+  await blockedLater.click()
   const blocked = aidePage.locator(`.execution-card[data-item="${waitingItems[1].id}"]`)
   if (!(await blocked.getByRole("button", { name: "完成并下一步", exact: true }).isDisabled())) throw new Error("跨人前序未完成却可执行")
   await first.getByRole("button", { name: "完成并下一步", exact: true }).click()
@@ -130,7 +140,7 @@ try {
   if (await doc.getByRole("button", { name: "留在今天", exact: true }).isVisible()) await doc.getByRole("button", { name: "留在今天", exact: true }).click()
   await doc.getByRole("heading", { name: "今日单", exact: true }).waitFor()
 
-  await doc.getByRole("button", { name: "吩咐", exact: true }).click()
+  await doc.getByRole("button", { name: "安排", exact: true }).click()
   await doc.locator(".today-command-patient").filter({ hasText: "模板测试患者" }).click()
   await doc.getByRole("button", { name: "A方案", exact: true }).click()
   await doc.getByLabel("整套侧别").selectOption("right")

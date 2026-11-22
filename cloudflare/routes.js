@@ -19,6 +19,7 @@ export const routes = [
   ["POST", "/api/today/entries/repeat-last", (s, b) => s.repeatLastDay(b)],
   ["POST", "/api/today/entries/carry-unfinished", (s, b) => s.carryUnfinished(b)],
   ["POST", "/api/today/reassign-open", (s, b) => s.reassignOpen(b)],
+  ["POST", "/api/today/undo", (s, b) => s.undoLastAction(b)],
   ["POST", "/api/orders/preview", (s, b) => s.previewOrder(b)],
   ["POST", "/api/orders/dispatch", (s, b) => s.dispatchOrder(b)],
   ["GET", "/api/entries/:entryId", (s, b) => s.entryView(b.deviceId, b.entryId)],

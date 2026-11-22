@@ -1421,3 +1421,42 @@
   width: 100%;
   font-size: 16px;
 }
+
+/* 项目卡尾部的操作说明折叠区：手法/剂量/派工在前，说明默认收起。 */
+.patient-instructions-details {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card-2);
+  padding: 0 12px;
+}
+
+.patient-instructions-details summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font-weight: 700;
+  font-size: 15px;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.patient-instructions-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.patient-instructions-details summary::after {
+  content: "展开";
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.patient-instructions-details[open] summary::after {
+  content: "收起";
+}
+
+.patient-instructions-details .instruction-editor {
+  padding-bottom: 12px;
+}

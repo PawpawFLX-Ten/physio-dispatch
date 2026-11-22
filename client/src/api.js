@@ -181,6 +181,8 @@ export const api = {
   // 交接负责人，保留真实设备占用。
   reassignOpen: (fromStaffId, toStaffId) =>
     request("/api/today/reassign-open", { method: "POST", body: { fromStaffId, toStaffId } }),
+  // 撤销本机最近一次批量操作（照旧/吩咐/套模板/移交），10 分钟内有效。
+  undoToday: (token) => request("/api/today/undo", { method: "POST", body: { token } }),
   includeCondition: (id, conditionId) => request(`/api/entries/${id}/include`, { method: "POST", body: { conditionId } }),
   setFocus: (id, conditionId) => request(`/api/entries/${id}/focus`, { method: "POST", body: { conditionId } }),
   dropEntry: (id) => request(`/api/entries/${id}/drop`, { method: "POST", body: {} }),

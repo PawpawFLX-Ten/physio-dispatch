@@ -1,4 +1,4 @@
-import { emptyState } from "./helpers.js"
+import { emptyState, id } from "./helpers.js"
 import { stateMethods } from "./state.js"
 import { authMethods } from "./auth.js"
 import { viewMethods } from "./views.js"
@@ -16,6 +16,15 @@ export class ClinicCore {
     this.indexedDays = ""
     // 新建病人/模板建档的短窗口幂等缓存（内存即可：只挡同进程内的超时重试）。
     this.recentCreates = new Map()
+    // 每台设备最近一次批量操作的短时撤销快照（照旧/派发/套模板/移交），10 分钟有效。
+    this.undoOps = new Map()
+  }
+
+  // 登记一次可撤销的批量操作；同一设备只保留最新一次（新操作覆盖旧的）。
+  registerUndo(deviceId, op) {
+    const token = id()
+    this.undoOps.set(deviceId, { ...op, token, at: Date.now() })
+    return token
   }
 
   subscribe(listener) {

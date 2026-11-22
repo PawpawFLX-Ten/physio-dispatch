@@ -1,5 +1,5 @@
 // 加项面板：说一句 + 常见搭配芯片 + 搜肌肉 + 全部目标点选。
-import { useMemo, useRef, useState } from "react"
+import { useMemo, useRef } from "react"
 import { TARGETS, allowsChief, allowsWork, doseLabel, hasSides, targetById, techniqueLabel, targetTitle } from "@shared/catalog.js"
 import { parseQuickOrder } from "@shared/quick-order.js"
 import { matchesInitials } from "../../pinyin.js"
@@ -24,9 +24,12 @@ export function ListPicker({
   onPickSite,
   onPickWork,
   onQuickAdd,
+  // 说一句的草稿由父层保管：误关面板、点遮罩都不丢，重开继续说。
+  quickText = "",
+  onQuickText,
   onClose,
 }) {
-  const [quickText, setQuickText] = useState("")
+  const setQuickText = (value) => onQuickText?.(value)
   const sheetSearchRef = useRef(null)
   const parsed = useMemo(
     () =>
@@ -68,6 +71,7 @@ export function ListPicker({
           if (pending || !hasSomething || parsed.issues?.length || parsed.unknown.length) return
           onQuickAdd(parsed, () => setQuickText(""))
         }}
+
       >
         <input
           className="patient-search patient-quick-input"

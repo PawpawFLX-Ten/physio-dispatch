@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { createPortal } from "react-dom"
 import { api } from "../api.js"
 import { matchesInitials } from "../pinyin.js"
+import { ArrangeSheet } from "./ArrangeSheet.jsx"
 import { SettingsSheet } from "./SettingsSheet.jsx"
-import { TodayCommandSheet } from "./TodayCommandSheet.jsx"
 import { TodayHandoffSheet } from "./TodayHandoffSheet.jsx"
 import { ExecutionCard } from "./ExecutionCard.jsx"
 import { PULL_LIMIT, usePullToRefresh } from "../hooks/usePullToRefresh.js"
@@ -23,35 +22,29 @@ function canAutoComplete(item, knownSig) {
   return true
 }
 
-export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, onOpen }) {
+export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRememberDone, onRefresh, onSnap, onOpen }) {
   const today = snap.today || []
-  const patients = snap.patients || []
-  const activePatients = useMemo(() => patients.filter((patient) => !patient.archived), [patients])
-  const templates = snap.templates || []
-  const [open, setOpen] = useState(false)
   const [banner, setBanner] = useState("")
   const [error, setError] = useState("")
-  const [name, setName] = useState("")
-  const [conditionName, setConditionName] = useState("")
-  const [activeId, setActiveId] = useState(null)
-  const [checked, setChecked] = useState([])
   const [settings, setSettings] = useState(false)
-  const [commandOpen, setCommandOpen] = useState(false)
+  // 「安排」是加入病人和吩咐合并后的唯一入口；面板常驻（hidden），误关草稿不丢。
+  const [arrangeOpen, setArrangeOpen] = useState(false)
   const [commandNotice, setCommandNotice] = useState("")
+  // 最近一次批量操作（照旧/吩咐/套模板/移交）：给「打开/撤销」，代替事前确认框。
+  const [lastAction, setLastAction] = useState(null)
+  const lastActionTimer = useRef(null)
   const [handoffGroup, setHandoffGroup] = useState(null)
   const [mineOnly, setMineOnly] = useState(() => localStorage.getItem("physio-today-view") === "mine")
   const [staffView, setStaffView] = useState(false)
   const [equipmentView, setEquipmentView] = useState(false)
+  // 我的任务队列：手动展开过的后续任务（当前项和使用中设备项默认展开，不用记）。
+  const [expandedKeys, setExpandedKeys] = useState(() => new Set())
   const prevMineCount = useRef(null)
-  const [query, setQuery] = useState("")
-  const [templatePick, setTemplatePick] = useState(null)
-  const [templateName, setTemplateName] = useState("")
-  const [templateSide, setTemplateSide] = useState("")
   // ref 当同步守卫拦双击，state 让按钮变灰看得见。
   const pendingRef = useRef(false)
   const [pending, setPending] = useState(false)
   const { ref: scrollRef, pull, refreshing } = usePullToRefresh({
-    enabled: !open && !settings && !commandOpen && !handoffGroup,
+    enabled: !arrangeOpen && !settings && !handoffGroup,
     onRefresh,
     onSuccess: () => {
       setBanner("")
@@ -61,18 +54,70 @@ export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, on
   })
 
   // 返回键 / Escape 关弹层，而不是退出应用。
-  useBackLayer(open || settings || commandOpen || Boolean(handoffGroup), () => {
-    setOpen(false)
+  useBackLayer(arrangeOpen || settings || Boolean(handoffGroup), () => {
+    setArrangeOpen(false)
     setSettings(false)
-    setCommandOpen(false)
     setHandoffGroup(null)
   })
+
+  // 批量操作的「打开/撤销」提示条：30 秒后自动收起。
+  useEffect(() => {
+    if (!lastAction) return undefined
+    clearTimeout(lastActionTimer.current)
+    lastActionTimer.current = setTimeout(() => setLastAction(null), 30_000)
+    return () => clearTimeout(lastActionTimer.current)
+  }, [lastAction])
+
+  function undoLastAction() {
+    const action = lastAction
+    if (!action?.undoToken || pendingRef.current) return
+    pendingRef.current = true
+    setPending(true)
+    setError("")
+    Promise.resolve(api.undoToday(action.undoToken))
+      .then((next) => {
+        setLastAction(null)
+        onSnap(next)
+        setCommandNotice("已撤销刚才的操作")
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "未能撤销"))
+      .finally(() => {
+        pendingRef.current = false
+        setPending(false)
+      })
+  }
 
   useEffect(() => {
     if (!commandNotice) return undefined
     const timer = window.setTimeout(() => setCommandNotice(""), 4000)
     return () => window.clearTimeout(timer)
   }, [commandNotice])
+
+  // 非阻塞「也记回病症」：离开病人页后今天的改动没写回档案时，给 20 秒的被动提示。
+  useEffect(() => {
+    if (!rememberHint) return undefined
+    const timer = window.setTimeout(() => onRememberDone?.(), 20_000)
+    return () => window.clearTimeout(timer)
+  }, [rememberHint, onRememberDone])
+
+  function rememberCondition() {
+    const hint = rememberHint
+    if (!hint || pendingRef.current) return
+    pendingRef.current = true
+    setPending(true)
+    setError("")
+    Promise.resolve(api.leave(hint.entryId, true))
+      .then((next) => {
+        onRememberDone?.()
+        onSnap(next)
+        setCommandNotice(`已把${hint.patientName}今天的改动记回病症`)
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "未能保存"))
+      .finally(() => {
+        pendingRef.current = false
+        setPending(false)
+      })
+  }
 
   async function run(task) {
     if (pendingRef.current) return
@@ -98,59 +143,6 @@ export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, on
     return map
   }, [today])
 
-  function extraConditions(patient) {
-    const conditions = patient.conditions || []
-    const existing = todayByPatient.get(patient.id)
-    if (!existing) return conditions
-    const onToday = new Set(existing.conditionIds || [])
-    return conditions.filter((condition) => !onToday.has(condition.id))
-  }
-
-  function choosePatient(patient) {
-    // 今天已有的病人，点名字永远只打开那张单；加病症用行内单独的「加病症」按钮，
-    // 不能因为名单里多了几条病症就把别人的单悄悄改了。
-    const existing = todayByPatient.get(patient.id)
-    if (existing) {
-      onOpen(existing.id)
-      return
-    }
-    const extra = extraConditions(patient)
-    if (extra.length === 0) {
-      setActiveId(patient.id)
-      setError("这个病人还没有病症")
-      return
-    }
-    if (extra.length === 1) {
-      setActiveId(patient.id)
-      run(async () => {
-        const result = await api.addExisting(patient.id, [extra[0].id])
-        onOpen(result.entry.id, result)
-      })
-      return
-    }
-    if (activeId !== patient.id) {
-      setActiveId(patient.id)
-      setChecked([])
-      setError("")
-    }
-  }
-
-  function toggleCondition(id) {
-    setChecked((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
-  }
-
-  const trimmedQuery = query.trim()
-  const shownPatients = useMemo(() => {
-    if (!trimmedQuery) return activePatients
-    return activePatients.filter(
-      (patient) =>
-        matchesInitials(trimmedQuery, patient.name) ||
-        (patient.conditions || []).some((condition) => matchesInitials(trimmedQuery, condition.name)),
-    )
-  }, [activePatients, trimmedQuery])
-
-  // 重名提醒看全部档案（含已归档），避免建出两个同名。
-  const sameName = name.trim() ? patients.find((patient) => patient.name === name.trim()) : null
   const shownToday = mineOnly ? today.filter((entry) => (entry.mineTotal || 0) > 0) : today
   const byStaff = snap.todayByStaff || []
   const byEquipment = snap.todayByEquipment || []
@@ -197,35 +189,6 @@ export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, on
     }
     prevMineCount.current = mineCount
   }, [today, multi])
-
-  function joinSelected(patient) {
-    const allowed = extraConditions(patient).map((condition) => condition.id)
-    const ids = checked.filter((id) => allowed.includes(id))
-    if (!ids.length) {
-      setError("请勾选病症")
-      return
-    }
-    run(async () => {
-      const result = await api.addExisting(patient.id, ids)
-      onOpen(result.entry.id, result)
-    })
-  }
-
-  function repeatLast(patient) {
-    run(async () => {
-      const result = await api.repeatLastDay(patient.id)
-      setOpen(false)
-      onOpen(result.entry.id, result)
-    })
-  }
-
-  function carryUnfinished(patient) {
-    run(async () => {
-      const result = await api.carryUnfinished(patient.id)
-      setOpen(false)
-      onOpen(result.entry.id, result)
-    })
-  }
 
   // 行内完成：只锁正在做的那一行（别的行照常点），返回值就是最新视图，不再重拉一遍。
   const [busyEntryId, setBusyEntryId] = useState(null)
@@ -317,12 +280,6 @@ export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, on
     setEquipmentView(nextView === "equipment")
   }
 
-  function lastDayLabel(patient) {
-    if (!patient.lastDay) return ""
-    if (patient.lastDay === snap.date) return "今天来过"
-    return `上次 ${patient.lastDay.slice(5).replace("-", "月")}日`
-  }
-
   // 完成时刻只看时分：交班单上「完于 14:05」比完整时间戳好读。
   function timeLabel(iso) {
     const at = Date.parse(iso)
@@ -333,17 +290,18 @@ export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, on
   // 微信内置浏览器调不起系统打印：别放一个点了没反应的按钮。
   const canPrint = !/MicroMessenger/i.test(navigator.userAgent)
 
-  function finishCommand(count, meta = {}) {
-    setCommandOpen(false)
-    if (meta.addedToday) {
-      setCommandNotice(count ? `已加入今日并吩咐 ${count} 项` : "已加入今日单")
-      return
-    }
-    setCommandNotice(count ? `已吩咐 ${count} 项` : "已吩咐 0 项 · 要治的位置已更新")
+  // 安排面板里完成了某个动作：亮「打开/撤销」提示条（有撤销标识时）。
+  function handleArrangeAction(action) {
+    setLastAction(action || null)
+    if (action?.text) setCommandNotice(action.text)
   }
 
-  function finishHandoff(count) {
+  function finishHandoff(result) {
     setHandoffGroup(null)
+    const count = result?.handoff?.count ?? 0
+    setLastAction(result?.undoToken
+      ? { text: `已移交 ${count} 项`, undoToken: result.undoToken }
+      : null)
     setCommandNotice(`已移交 ${count} 项`)
   }
 
@@ -377,14 +335,6 @@ export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, on
         <p className="muted today-sub">
           <span>{who}</span>
           <span className="today-sub-actions">
-            <button
-              type="button"
-              className="today-gear today-command-trigger"
-              aria-haspopup="dialog"
-              onClick={() => setCommandOpen(true)}
-            >
-              吩咐
-            </button>
             {canPrint ? (
               <button type="button" className="today-gear" onClick={() => window.print()}>
                 打印
@@ -398,7 +348,7 @@ export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, on
         {banner ? <p className="error">{banner}</p> : null}
         {commandNotice ? <p className="today-command-notice" role="status">{commandNotice}</p> : null}
         {/* 弹层都关着时，行内完成这类主界面上的失败也要看得见：不能只弹回按钮。 */}
-        {error && !open && !settings && !commandOpen && !handoffGroup ? (
+        {error && !arrangeOpen && !settings && !handoffGroup ? (
           <p className="error today-error" role="alert">{error}</p>
         ) : null}
         {live === false ? (
@@ -406,6 +356,15 @@ export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, on
         ) : null}
         {syncNotice ? (
           <p className={`today-changedby${syncPhase === "failed" ? " is-failed" : ""}`} role="status" aria-live="polite">{syncNotice}</p>
+        ) : null}
+        {rememberHint ? (
+          <div className="today-remember" role="status">
+            <span>{`${rememberHint.patientName}今天的改动只记在今天，病症档案保持原样`}</span>
+            <span className="today-remember-actions">
+              <button type="button" className="today-gear" disabled={pending} onClick={rememberCondition}>也记回病症</button>
+              <button type="button" className="today-gear" disabled={pending} onClick={() => onRememberDone?.()}>不用</button>
+            </span>
+          </div>
         ) : null}
         {/* 单人房间也要有「我的任务」，但派工语义不存在，所以隐藏按人和移交。 */}
         <div className="today-tabs" role="tablist" aria-label="今日单视图">
@@ -573,13 +532,54 @@ export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, on
             )
           ) : mineOnly && myTasks !== null ? (
             <section className="today-my-queue" aria-label="我的任务">
+              {/* 保存期间队列里其他按钮看似可点、实际会被忽略：明确禁用并说清在等什么。 */}
+              {busyTaskId ? <p className="today-my-saving" role="status">正在保存上一项，其他操作稍候…</p> : null}
               {myOpenTasks.length ? (
                 <div className="today-my-list">
                   {myOpenTasks.map((task, myIndex) => {
                     const key = myTaskKey(task)
                     const busy = busyTaskId === key
+                    const locked = Boolean(busyTaskId) && !busy
+                    const isCurrent = myIndex === 0 && task.canExecute !== false
+                    const inUse = Boolean(task.startedAt)
+                    // 默认只完整展开「当前可执行项 + 使用中的设备项」；后续任务压成一行摘要，
+                    // 点开再看完整内容，避免整屏执行卡造成的长滚动。
+                    if (!isCurrent && !inUse && !expandedKeys.has(key)) {
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          className="row-btn today-my-later"
+                          data-item={task.itemId}
+                          aria-expanded={false}
+                          onClick={() => setExpandedKeys((current) => new Set(current).add(key))}
+                        >
+                          <span className="today-my-later-order">{myIndex + 1}</span>
+                          <span className="today-my-later-body">
+                            <strong>{task.patientName}</strong>
+                            <span className="today-my-later-target">{task.targetTitle}{task.equipmentSummary ? ` · ${task.equipmentSummary}` : ""}</span>
+                          </span>
+                          <span className="today-my-later-reason">{task.reason || "待执行"}</span>
+                        </button>
+                      )
+                    }
                     return (
-                      <ExecutionCard key={key} task={task} current={myIndex === 0 && task.canExecute !== false} busy={busy} onOpen={() => onOpen(task.entryId)} onPatch={(patch) => patchMyTask(task, patch)} />
+                      <div key={key} className="today-my-expanded">
+                        {!isCurrent && !inUse ? (
+                          <button
+                            type="button"
+                            className="today-gear today-my-collapse"
+                            onClick={() => setExpandedKeys((current) => {
+                              const next = new Set(current)
+                              next.delete(key)
+                              return next
+                            })}
+                          >
+                            收起
+                          </button>
+                        ) : null}
+                        <ExecutionCard task={task} current={isCurrent} busy={busy} locked={locked} onOpen={() => onOpen(task.entryId)} onPatch={(patch) => patchMyTask(task, patch)} />
+                      </div>
                     )
                   })}
                 </div>
@@ -667,11 +667,11 @@ export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, on
                   <button
                     type="button"
                     className="row-btn today-row"
-                    onClick={() => onOpen(todayByPatient.get(entry.patientId)?.id || entry.id)}
+                    onClick={() => onOpen(todayByPatient.get(entry.patientId)?.id || entry.id, undefined, entry.firstProblemItemId || undefined)}
                   >
                     <span className="today-name">{entry.patientName}</span>
                     {entry.note ? <span className="today-note">{`⚠ ${entry.note}`}</span> : null}
-                    {entry.needsReview ? <span className="today-note">{`${entry.needsReview} 项需主治处理 · 进入项目卡查看`}</span> : null}
+                    {entry.needsReview ? <span className="today-note">{`${entry.needsReview} 项需主治处理${entry.firstProblemItemId ? " · 点击直达" : " · 进入项目卡查看"}`}</span> : null}
                     {entry.visitCount > 1 ? <span className="today-visit">{`第${entry.visitCount}次来`}</span> : null}
                     {entry.conditionNames?.length ? (
                       <span className="today-conditions">{entry.conditionNames.join("、")}</span>
@@ -705,231 +705,34 @@ export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, on
           type="button"
           className="primary"
           aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={() => setOpen(true)}
+          aria-expanded={arrangeOpen}
+          onClick={() => setArrangeOpen(true)}
         >
-          加入病人
+          安排
         </button>
       </div>
-      {open
-        ? createPortal(
-        <div className="sheet-back" onClick={() => setOpen(false)}>
-          <div
-            className="sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="join-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="sheet-handle" />
-            <h2 id="join-title">加入病人</h2>
-            <p className="muted">点外面关闭</p>
-            <p className="error sheet-error">{error}</p>
-            {/* 老病人是最常见的进法：搜索放在最上面、自动聚焦，打开就能打字。 */}
-            <section className="sheet-existing">
-              <h3>已有病人</h3>
-              {activePatients.length ? (
-                <input
-                  className="today-search"
-                  type="search"
-                  value={query}
-                  placeholder="搜名字或病症，可输拼音首字母"
-                  aria-label="搜病人"
-                  autoFocus
-                  onChange={(event) => setQuery(event.target.value)}
-                />
-              ) : (
-                <p className="muted">还没有病人档案，从下面的新病人开始。</p>
-              )}
-              <div className="patient-list">
-                {shownPatients.map((patient) => {
-                  const conditions = patient.conditions || []
-                  const extra = extraConditions(patient)
-                  const inToday = todayByPatient.has(patient.id)
-                  // 今天已有的病人：点名字只打开；勾选清单只能从「加病症」按钮展开。
-                  const expanded = activeId === patient.id && extra.length > (inToday ? 0 : 1)
-                  const lastDay = lastDayLabel(patient)
-                  return (
-                    <div key={patient.id} className="patient-block">
-                      <button type="button" className="row-btn patient-row" onClick={() => choosePatient(patient)}>
-                        <span className="patient-name">{patient.name}</span>
-                        {conditions.length === 0 ? (
-                          <span className="error">这个病人还没有病症</span>
-                        ) : (
-                          <span className="patient-conds">{conditions.map((condition) => condition.name).join("、")}</span>
-                        )}
-                        {lastDay ? <span className="patient-last">{lastDay}</span> : null}
-                      </button>
-                      {inToday && extra.length ? (
-                        <button
-                          type="button"
-                          className="today-repeat"
-                          disabled={pending}
-                          onClick={() => {
-                            if (expanded) {
-                              setActiveId(null)
-                              return
-                            }
-                            setActiveId(patient.id)
-                            setChecked([])
-                            setError("")
-                          }}
-                        >
-                          {expanded ? "收起病症勾选" : `加${extra.length}条病症（不打开病人页）`}
-                        </button>
-                      ) : null}
-                      {patient.lastSummary ? (
-                        <p className="patient-last-summary">{`上次做了：${patient.lastSummary}`}</p>
-                      ) : null}
-                      {patient.hasUnfinishedPrev && patient.prevDay && !todayByPatient.has(patient.id) ? (
-                        <button
-                          type="button"
-                          className="today-repeat"
-                          disabled={pending}
-                          onClick={() => carryUnfinished(patient)}
-                        >
-                          {`把昨天未完成接进今天（${patient.prevDay.slice(5).replace("-", "月")}日）`}
-                        </button>
-                      ) : null}
-                      {patient.prevDay && !todayByPatient.has(patient.id) ? (
-                        <button
-                          type="button"
-                          className="today-repeat"
-                          disabled={pending}
-                          onClick={() => repeatLast(patient)}
-                        >
-                          {`照上次的单（${patient.prevDay.slice(5).replace("-", "月")}日）`}
-                        </button>
-                      ) : null}
-                      {expanded ? (
-                        <div className="check-list">
-                          {extra.map((condition) => (
-                            <label key={condition.id} className="check-row">
-                              <input
-                                type="checkbox"
-                                checked={checked.includes(condition.id)}
-                                onChange={() => toggleCondition(condition.id)}
-                              />
-                              <span>{condition.name}</span>
-                            </label>
-                          ))}
-                          <button type="button" className="primary" onClick={() => joinSelected(patient)}>
-                            加入今天
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
-                  )
-                })}
-              </div>
-            </section>
-            <form
-              className="stack"
-              noValidate
-              onSubmit={(event) => {
-                event.preventDefault()
-                run(async () => {
-                  const result = await api.createPatient(name, conditionName)
-                  onOpen(result.entry.id, result)
-                })
-              }}
-            >
-              <h3>新病人</h3>
-              <label className="field">
-                姓名
-                <input
-                  value={name}
-                  autoComplete="off"
-                  enterKeyHint="next"
-                  autoFocus={!activePatients.length}
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </label>
-              {sameName ? (
-                <div className="today-same-name">
-                  <p className="error">{`已有叫${sameName.name}的病人`}</p>
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => choosePatient(sameName)}
-                  >
-                    打开 {sameName.name}
-                  </button>
-                </div>
-              ) : null}
-              <label className="field">
-                病症名称
-                <input
-                  value={conditionName}
-                  autoComplete="off"
-                  enterKeyHint="done"
-                  onChange={(event) => setConditionName(event.target.value)}
-                />
-              </label>
-              <button className="primary" type="submit">开始点选</button>
-            </form>
-            {templates.length ? (
-              <>
-                <h3>从模板开始</h3>
-                <div className="patient-list">
-                  {templates.map((template) =>
-                    templatePick === template.id ? (
-                      <form
-                        key={template.id}
-                        className="today-template-form"
-                        onSubmit={(event) => {
-                          event.preventDefault()
-                          run(async () => {
-                            const result = await api.createPatientFromTemplate(templateName.trim(), template.id, templateSide || undefined)
-                            setTemplatePick(null)
-                            setTemplateName("")
-                            onOpen(result.entry.id, result)
-                          })
-                        }}
-                      >
-                        <p className="muted">{`「${template.name}」共 ${template.itemCount} 项，写下病人姓名就能开始`}</p>
-                        <label className="field">
-                          病人姓名
-                          <input
-                            value={templateName}
-                            autoComplete="off"
-                            enterKeyHint="done"
-                            autoFocus
-                            onChange={(event) => setTemplateName(event.target.value)}
-                          />
-                        </label>
-                        <label className="field">整套侧别<select value={templateSide} onChange={(event) => setTemplateSide(event.target.value)}><option value="">沿用模板</option><option value="left">左侧</option><option value="right">右侧</option><option value="both">双侧</option></select></label>
-                        <div className="today-template-buttons">
-                          <button type="button" className="secondary" onClick={() => setTemplatePick(null)}>
-                            取消
-                          </button>
-                          <button className="primary" type="submit">开始</button>
-                        </div>
-                      </form>
-                    ) : (
-                      <button
-                        key={template.id}
-                        type="button"
-                        className="row-btn patient-row"
-                        onClick={() => {
-                          setTemplatePick(template.id)
-                          setTemplateName("")
-                          setTemplateSide("")
-                        }}
-                      >
-                        <span className="patient-name">{template.name}</span>
-                        <span className="patient-conds">{`模板 · ${template.itemCount} 项`}</span>
-                      </button>
-                    ),
-                  )}
-                </div>
-              </>
+      {lastAction ? (
+        <div className="today-last-action" role="status">
+          <span>{lastAction.text}</span>
+          <span className="today-remember-actions">
+            {lastAction.entryId ? (
+              <button type="button" className="today-gear" disabled={pending} onClick={() => onOpen(lastAction.entryId)}>打开</button>
             ) : null}
-          </div>
-        </div>,
-          document.body,
-        )
-        : null}
+            {lastAction.undoToken ? (
+              <button type="button" className="today-gear" disabled={pending} onClick={undoLastAction}>撤销</button>
+            ) : null}
+            <button type="button" className="today-gear" disabled={pending} onClick={() => setLastAction(null)}>知道了</button>
+          </span>
+        </div>
+      ) : null}
+      <ArrangeSheet
+        snap={snap}
+        hidden={!arrangeOpen}
+        onClose={() => setArrangeOpen(false)}
+        onSnap={onSnap}
+        onOpen={onOpen}
+        onAction={handleArrangeAction}
+      />
       {handoffGroup ? (
         <TodayHandoffSheet
           snap={snap}
@@ -937,14 +740,6 @@ export function Today({ snap, live, syncPhase, syncNotice, onRefresh, onSnap, on
           onClose={() => setHandoffGroup(null)}
           onSnap={onSnap}
           onDone={finishHandoff}
-        />
-      ) : null}
-      {commandOpen ? (
-        <TodayCommandSheet
-          snap={snap}
-          onClose={() => setCommandOpen(false)}
-          onSnap={onSnap}
-          onDone={finishCommand}
         />
       ) : null}
       {settings ? (

@@ -252,6 +252,8 @@ export const viewMethods = {
       version: entryVersion(entry),
       note: patient.note || "",
       needsReview: entry.items.filter((item) => !item.done && item.problem).length,
+      // 待处理直达：点「N 项需主治处理」直接落到具体项目卡，不用进了病人页再找。
+      firstProblemItemId: entry.items.find((item) => !item.done && item.problem)?.id || null,
     }
   },
 

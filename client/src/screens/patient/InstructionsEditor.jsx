@@ -1,16 +1,26 @@
 import { useState } from "react"
 import { instructionFields } from "@shared/workflow.js"
 
-export function InstructionsEditor({ item, pending, onSave }) {
-  const [values, setValues] = useState(() => instructionFields(item))
+// 操作说明草稿由父层按项目保管：误关项目卡不丢，重开继续；
+// 别人同时改了说明时，自己的未保存文字仍在（baseline 显示最新版，保存前有冲突提示）。
+export function InstructionsEditor({ item, pending, onSave, draft, onDraftChange }) {
+  const [values, setValues] = useState(() => ({ ...instructionFields(item), ...(draft || {}) }))
   const [baseline, setBaseline] = useState(() => instructionFields(item))
   const [saved, setSaved] = useState(false)
+  function changeValues(next) {
+    setSaved(false)
+    setValues(next)
+    onDraftChange?.(next)
+  }
   return (
     <form className="instruction-editor" onSubmit={async (event) => {
       event.preventDefault()
       const ok = Boolean(await onSave({ ...values, expectedInstructions: baseline }))
       setSaved(ok)
-      if (ok) setBaseline({ ...values })
+      if (ok) {
+        setBaseline({ ...values })
+        onDraftChange?.(null)
+      }
     }}>
       <h3>给执行者的操作说明</h3>
       <p className="muted">由主治填写，存为模板后整套继承。程序不会自动生成临床操作。</p>
@@ -21,7 +31,7 @@ export function InstructionsEditor({ item, pending, onSave }) {
           setValues(latest); setBaseline(latest); setSaved(false)
         }}>载入最新说明</button></div>
       ) : null}
-      {[
+          {[
         ["position", "体位", "例如由主治指定的摆位", 120],
         ["instructions", "操作要点", "准备、具体步骤和完成标准", 1000],
         ["caution", "特别交代", "本步骤需注意的事项、何时停止并找主治", 500],
@@ -29,9 +39,9 @@ export function InstructionsEditor({ item, pending, onSave }) {
       ].map(([key, label, placeholder, maxLength]) => (
         <label key={key} className="field">{label}
           {key === "instructions" || key === "caution" ? (
-            <textarea rows={3} maxLength={maxLength} value={values[key]} placeholder={placeholder} onChange={(event) => { setSaved(false); setValues({ ...values, [key]: event.target.value }) }} />
+            <textarea rows={3} maxLength={maxLength} value={values[key]} placeholder={placeholder} onChange={(event) => changeValues({ ...values, [key]: event.target.value })} />
           ) : (
-            <input type={key === "demoUrl" ? "url" : "text"} maxLength={maxLength} value={values[key]} placeholder={placeholder} onChange={(event) => { setSaved(false); setValues({ ...values, [key]: event.target.value }) }} />
+            <input type={key === "demoUrl" ? "url" : "text"} maxLength={maxLength} value={values[key]} placeholder={placeholder} onChange={(event) => changeValues({ ...values, [key]: event.target.value })} />
           )}
         </label>
       ))}

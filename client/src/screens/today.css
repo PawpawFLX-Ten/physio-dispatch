@@ -672,6 +672,58 @@
   font-weight: 700;
 }
 
+/* 非阻塞「也记回病症」：一次返回不带存档问题，回来后被动给一次选择。 */
+.today-remember {
+  margin: 0 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card-2);
+  font-size: 14px;
+}
+
+.today-remember-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* 批量操作后的「打开/撤销」提示条：直接完成的动作靠它兜底，不加事前确认框。 */
+.today-last-action {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 84px;
+  z-index: 30;
+  max-width: min(92vw, 480px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 12%);
+  font-size: 14px;
+}
+
+/* 安排面板里新建病人的区块。 */
+.arrange-new {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.today-command-patient.is-new strong {
+  color: var(--accent);
+}
+
 .patient-last-summary {
   margin: 2px 12px 4px;
   color: var(--muted);
@@ -686,10 +738,79 @@
   padding-bottom: 8px;
 }
 
+/* 保存上一项期间：明确告知队列为何暂时不可点，而不是让按钮悄悄失灵。 */
+.today-my-saving {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
 .today-my-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* 后续任务的压缩摘要行：患者、目标、顺序和等待原因一行看完，点开才占整卡。 */
+.today-my-later {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 12px;
+  text-align: left;
+}
+
+.today-my-later:active {
+  background: var(--press);
+}
+
+.today-my-later-order {
+  display: grid;
+  place-items: center;
+  min-height: 28px;
+  border-radius: 8px;
+  background: var(--card-2);
+  color: var(--muted-2);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.today-my-later-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.today-my-later-target {
+  color: var(--muted);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.today-my-later-reason {
+  color: var(--muted-2);
+  font-size: 12px;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.today-my-expanded {
+  position: relative;
+}
+
+.today-my-collapse {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
 }
 
 .today-my-wrap {

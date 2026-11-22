@@ -128,6 +128,17 @@ async function fill(page, label, value) {
   `)
 }
 
+// 安排面板顶部的搜索框不带 label，按 aria-label 找。
+async function fillAria(page, label, value) {
+  await run(page, `
+    const input = document.querySelector('input[aria-label=${JSON.stringify(label)}]')
+    if (!input) throw new Error("找不到字段 ${label}")
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set
+    set.call(input, ${JSON.stringify(value)})
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  `)
+}
+
 async function clickButton(page, name) {
   const clicked = await run(page, `
     const name = ${JSON.stringify(name)}
@@ -210,11 +221,12 @@ try {
   await waitText(aide.page, ["今日单", "小李"])
   console.log("1b 单人免选身份直接进；加第二个名字走设置：通过")
 
-  await clickButton(doctor.page, "加入病人")
-  await waitText(doctor.page, ["新病人"])
-  await fill(doctor.page, "姓名", "王阿姨")
+  await clickButton(doctor.page, "安排")
+  await waitText(doctor.page, ["搜病人或输新名字"])
+  await fillAria(doctor.page, "搜病人或输入新病人姓名", "王阿姨")
+  await clickButton(doctor.page, "新建：王阿姨")
   await fill(doctor.page, "病症名称", "右膝疼痛")
-  await clickButton(doctor.page, "开始点选")
+  await clickButton(doctor.page, "空白开始，进去点选")
   await waitText(doctor.page, ["王阿姨", "先点要治的地方"])
   await waitReady(doctor.page)
   // 模型就绪后布局还在稳定（画布尺寸、字体），等一等再按锚点投影点击。
@@ -338,9 +350,9 @@ try {
   `)
   await sleep(400)
   await clickButton(aide.page, "返回")
-  await waitText(aide.page, ["今天的改动要记回病症吗"])
-  await clickButton(aide.page, "留在今天")
-  await waitText(aide.page, ["今日单"])
+  // 非阻塞离开：一次返回直接回今日单，档案问题变成被动提示条。
+  await waitText(aide.page, ["今日单", "只记在今天"])
+  await clickButton(aide.page, "不用")
   await clickButton(doctor.page, "王阿姨")
   await waitText(doctor.page, ["比目鱼肌", "腘绳肌"])
   const doctorOrder = await run(doctor.page, `return [...document.querySelectorAll(".patient-target")].map((node) => node.textContent).join(">")`)
@@ -364,10 +376,10 @@ try {
   console.log("4 另一台看到新顺序：", doctorOrder)
   console.log("5 派发和完成不写回，不更新则病症保持旧顺序：通过")
 
-  // 助手刚答过「留在今天」：同一轮改动不再反复问，返回直接回今日单。
+  // 助手离开时已答过这一轮：没有新改动时返回不再出现「记回病症」提示。
   await clickButton(doctor.page, "返回")
   await waitText(doctor.page, ["今日单"])
-  // 改了新内容（说一句加一项）后，问询重新点亮，答一次之后又安静。
+  // 改了新内容（说一句加一项）后提示重新点亮；点「也记回病症」就把今天这套写回档案。
   await clickButton(doctor.page, "王阿姨")
   await waitText(doctor.page, ["比目鱼肌"])
   await clickButton(doctor.page, "加项")
@@ -382,15 +394,23 @@ try {
   await waitText(doctor.page, ["腓肠肌"])
   await clickButton(doctor.page, "收起")
   await clickButton(doctor.page, "返回")
-  await waitText(doctor.page, ["今天的改动要记回病症吗"])
-  await clickButton(doctor.page, "留在今天")
-  await waitText(doctor.page, ["今日单"])
-  console.log("5b 记回病症每轮只问一次，改动后重新问：通过")
+  await waitText(doctor.page, ["只记在今天"])
+  await clickButton(doctor.page, "也记回病症")
+  await waitText(doctor.page, ["已把王阿姨今天的改动记回病症"])
+  await sleep(300)
+  {
+    const clinic = JSON.parse(fs.readFileSync(path.join(dataDir, "clinic.json")))
+    const saved = clinic.patients.find((patient) => patient.name === "王阿姨")
+    const order = saved.conditions[0].items.map((item) => item.targetId)
+    if (!order.includes("gastroc")) throw new Error(`记回病症没写入新加的小腿肚：${order.join(">")}`)
+  }
+  console.log("5b 非阻塞记回病症：默认只改今天，明确点过才写回档案：通过")
 
-  await clickButton(doctor.page, "加入病人")
-  await fill(doctor.page, "姓名", "李叔")
+  await clickButton(doctor.page, "安排")
+  await fillAria(doctor.page, "搜病人或输入新病人姓名", "李叔")
+  await clickButton(doctor.page, "新建：李叔")
   await fill(doctor.page, "病症名称", "腰紧")
-  await clickButton(doctor.page, "开始点选")
+  await clickButton(doctor.page, "空白开始，进去点选")
   await waitText(doctor.page, ["李叔", "加项"])
   console.log("6a 无项时主路径露出加项（面板里说一句自动聚焦）：通过")
   await clickButton(doctor.page, "返回")
@@ -465,11 +485,12 @@ try {
   await clickButton(soloDoctor.page, "进入治疗室")
   await waitText(soloDoctor.page, ["今日单", "独立医生"])
   // 加个病人和一项：单人时派工界面收起，项目自动记在唯一的人名下。
-  await clickButton(soloDoctor.page, "加入病人")
-  await waitText(soloDoctor.page, ["新病人"])
-  await fill(soloDoctor.page, "姓名", "赵阿姨")
+  await clickButton(soloDoctor.page, "安排")
+  await waitText(soloDoctor.page, ["搜病人或输新名字"])
+  await fillAria(soloDoctor.page, "搜病人或输入新病人姓名", "赵阿姨")
+  await clickButton(soloDoctor.page, "新建：赵阿姨")
   await fill(soloDoctor.page, "病症名称", "腰紧")
-  await clickButton(soloDoctor.page, "开始点选")
+  await clickButton(soloDoctor.page, "空白开始，进去点选")
   await waitText(soloDoctor.page, ["赵阿姨", "先点要治的地方"])
   await clickButton(soloDoctor.page, "加项")
   await run(soloDoctor.page, `

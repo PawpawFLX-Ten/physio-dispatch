@@ -25,10 +25,16 @@ export function EquipmentEditor({
   onSelectUnit,
   onSetStarted,
   onRequestReplace,
+  // 参数草稿由父层按项目保管：误关项目卡、别人改动机台都不丢；保存成功才清。
+  savedDraft,
+  onDraftChange,
 }) {
   const fields = equipmentParameterFields(type)
-  // 父层以参数快照作 key；保存成功/外部改动会重挂并刷新草稿，改派工/机台不会丢本地编辑。
-  const [draft, setDraft] = useState(() => buildEquipmentParameterDraft(item, type))
+  // 父层以参数快照作 key；重挂时优先恢复没保存的草稿（外部改动只显示为「未保存」差异）。
+  const [draft, setDraft] = useState(() => ({
+    ...buildEquipmentParameterDraft(item, type),
+    ...(savedDraft || {}),
+  }))
   const state = equipmentParameterDraftState(item, type, draft)
   const typeUnits = units
     .filter((unit) => unit?.equipmentTypeId === type?.id)
@@ -41,12 +47,19 @@ export function EquipmentEditor({
   const deviceName = type?.name || item.equipmentTypeName || item.equipmentSummary || "设备"
 
   function updateField(field, value) {
-    setDraft((current) => ({ ...current, [field.key]: value }))
+    setDraft((current) => {
+      const next = { ...current, [field.key]: value }
+      onDraftChange?.(next)
+      return next
+    })
   }
 
   function saveParameters() {
     if (pending || state.invalid || !state.changed || !state.values) return
-    onSaveParameters?.(state.values)
+    Promise.resolve(onSaveParameters?.(state.values)).then((ok) => {
+      // 保存成功才清草稿；失败时草稿留着，重开接着改。
+      if (ok !== false) onDraftChange?.(null)
+    })
   }
 
   function submitParameters(event) {
@@ -179,6 +192,9 @@ export function EquipmentEditor({
           </button>
           {!state.changed && !state.invalid ? (
             <p className="patient-equipment-note">参数未改动，不会重复保存。</p>
+          ) : null}
+          {state.changed && !state.invalid ? (
+            <p className="patient-equipment-note">参数已改动但还没保存；关闭后草稿仍在，重开继续。</p>
           ) : null}
         </form>
       ) : (

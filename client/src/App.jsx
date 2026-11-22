@@ -15,6 +15,10 @@ export default function App() {
   const [entryId, setEntryId] = useState(null)
   // 打开病人页时带着的初始数据（开单类接口的返回就是完整视图）：省掉进页后的第一次拉取。
   const [entryInitial, setEntryInitial] = useState(null)
+  // 待处理直达：进病人页时直接升起某个问题项的项目卡。
+  const [entryFocusId, setEntryFocusId] = useState(null)
+  // 非阻塞「也记回病症」：离开病人页时今天的改动没记回档案，回到今日单后给一次被动提示。
+  const [rememberHint, setRememberHint] = useState(null)
   const [error, setError] = useState("")
   const [pulse, setPulse] = useState(0)
   // 同步三态：syncing=正在拉别人的改动，updated=已更新（几秒后自收），failed=失败自动重试。
@@ -296,12 +300,15 @@ export default function App() {
         <PatientDay
           entryId={entryId}
           initial={entryInitial}
+          focusItemId={entryFocusId}
           pulse={pulse}
           live={live}
           authMode={snap.authMode}
-          onBack={(result) => {
+          onBack={(result, meta) => {
             setEntryId(null)
             setEntryInitial(null)
+            setEntryFocusId(null)
+            if (meta?.remember) setRememberHint(meta.remember)
             // 返回路径上的 leave/drop 返回值就是最新视图；拿不到（如过了零点）再拉一次。
             if (result && result.stage === "ready") setSnap(result)
             else refresh().catch((err) => setError(err.message))
@@ -311,8 +318,9 @@ export default function App() {
       </>
     )
   }
-  return <>{demoNotice}<Today snap={snap} live={live} syncPhase={syncPhase} syncNotice={syncNotice} onRefresh={refresh} onSnap={applySnap} onOpen={(id, initial) => {
+  return <>{demoNotice}<Today snap={snap} live={live} syncPhase={syncPhase} syncNotice={syncNotice} rememberHint={rememberHint} onRememberDone={() => setRememberHint(null)} onRefresh={refresh} onSnap={applySnap} onOpen={(id, initial, focusId) => {
     setEntryId(id)
     setEntryInitial(initial || null)
+    setEntryFocusId(focusId || null)
   }} /></>
 }

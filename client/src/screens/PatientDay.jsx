@@ -15,6 +15,7 @@ import {
 } from "@shared/catalog.js"
 import { highlightTargets, itemsOnSpot } from "@shared/body-marks.js"
 import { findTodayMark, painByOrder } from "@shared/today-marks.js"
+import { instructionFields } from "@shared/workflow.js"
 import { useBackLayer } from "../back-layer.js"
 import { BodyStage } from "./BodyStage.jsx"
 import { EquipmentEditor } from "./patient/EquipmentEditor.jsx"
@@ -42,7 +43,7 @@ import "./patient.css"
 const NO_MODEL_PAIN = {}
 const NO_FOCUS = []
 
-export function PatientDay({ entryId, initial, pulse, live = true, onBack, authMode = "" }) {
+export function PatientDay({ entryId, initial, pulse, live = true, onBack, authMode = "", focusItemId = null }) {
   const [entry, setEntry] = useState(null)
   const [staff, setStaff] = useState([])
   const [patients, setPatients] = useState([])
@@ -64,7 +65,6 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   const [activeItemId, setActiveItemId] = useState(null)
   const [copyOpen, setCopyOpen] = useState(false)
   const [copyMode, setCopyMode] = useState("archive")
-  const [leaveAsk, setLeaveAsk] = useState(false)
   const [pending, setPending] = useState(false)
   const [conditionName, setConditionName] = useState("")
   const [copyConditionId, setCopyConditionId] = useState("")
@@ -78,6 +78,8 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   const [undo, setUndo] = useState(null)
   const [listOpen, setListOpen] = useState(false)
   const [listQuery, setListQuery] = useState("")
+  // 说一句的草稿：面板关掉再开仍在（本次页面会话内）。
+  const [listQuickText, setListQuickText] = useState("")
   const [noteOpen, setNoteOpen] = useState(false)
   const [noteText, setNoteText] = useState("")
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -111,6 +113,9 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   const mountedRef = useRef(true)
   const backLock = useRef(false)
   const tailRef = useRef(Promise.resolve())
+  // 项目级草稿：操作说明、设备参数误关项目卡不丢；与最新内容一致时就清掉，不留陈货。
+  const instructionDraftsRef = useRef(new Map())
+  const equipmentDraftsRef = useRef(new Map())
   const queueDepthRef = useRef(0)
   const staleRef = useRef(false)
   const entryVersionRef = useRef(0)
@@ -122,10 +127,9 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     [publicDemo, entry],
   )
 
-  // 返回键分层：查看参与肌肉 → 重选模式 → 弹层 → 病人页本体（含「记回病症」提醒），按一次关一层。
+  // 返回键分层：查看参与肌肉 → 重选模式 → 弹层 → 病人页本体，按一次关一层。
   const anySheet = Boolean(
-    leaveAsk ||
-      assignOpen ||
+    assignOpen ||
       itemAssignId ||
       activeItemId ||
       bodyGroup ||
@@ -144,7 +148,6 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   useBackLayer(Boolean(entryId), handleBack)
   useBackLayer(anySheet, () => {
     closeSheets()
-    setLeaveAsk(false)
   })
   useBackLayer(reselecting, () => setReselecting(false))
   // 弹层一开就退出查看；没有关联肌肉的项也不停在查看里。人体只拿下面这份列表。
@@ -190,7 +193,6 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
 
   useEffect(() => {
     let gone = false
-    setLeaveAsk(false)
     setReselecting(false)
     setAssignOpen(false)
     setItemAssignId(null)
@@ -205,6 +207,9 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     setApplyTmplOpen(false)
     setListOpen(false)
     setListQuery("")
+    setListQuickText("")
+    instructionDraftsRef.current = new Map()
+    equipmentDraftsRef.current = new Map()
     setUndo(null)
     setMoreOpen(false)
     setCopyMode("archive")
@@ -212,15 +217,25 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     setPastMidnight(false)
     setRenameOpen(false)
     setManageOpen(false)
+    // 待处理直达：带着问题项 id 进来时直接升起那张项目卡（项还在才升）。
+    const focusOn = (loaded) => {
+      if (focusItemId && loaded?.entry?.items?.some((row) => row.id === focusItemId)) {
+        setActiveItemId(focusItemId)
+      }
+    }
     // 开单类接口的返回就是这张单的最新视图：带着进来就不再拉第一次。
     if (initial?.entry && initial.entry.id === entryId) {
       applyResult(initial)
+      focusOn(initial)
       return undefined
     }
     api
       .entry(entryId)
       .then((result) => {
-        if (!gone) applyResult(result)
+        if (!gone) {
+          applyResult(result)
+          focusOn(result)
+        }
       })
       .catch((err) => {
         if (!gone) {
@@ -235,7 +250,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     return () => {
       gone = true
     }
-  }, [entryId, initial, applyResult])
+  }, [entryId, initial, applyResult, focusItemId])
 
   // 别的手机改了这张单：拉一次最新的。自己改动排队中则先记过期，队空后再补拉。
   useEffect(() => {
@@ -347,66 +362,28 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   function markPastMidnight() {
     setPastMidnight(true)
     setNotice(pastMidnightNotice)
-    setLeaveAsk(false)
   }
 
-  function handleBack() {
-    if (pastMidnight) {
-      onBack()
+  // 草稿与项目最新内容一致（或显式传 null 表示已保存）就删掉，否则保留待重开恢复。
+  function keepInstructionDraft(item, values) {
+    if (!values || JSON.stringify(instructionFields(item)) === JSON.stringify(values)) {
+      instructionDraftsRef.current.delete(item.id)
       return
     }
-    if (leaveAsk || backLock.current) return
-    backLock.current = true
-    return enqueue(async () => {
-      if (!mountedRef.current) return
-      pendingRef.current = true
-      setPending(true)
-      try {
-        const latest = await api.entry(entryId)
-        if (!mountedRef.current) return
-        applyResult(latest)
-        // 只在改过且这轮还没答过时问；答过「留在今天」后反复进出不再打扰。
-        if (latest.entry?.leaveAsk) {
-          setAssignOpen(false)
-          setItemAssignId(null)
-          setCopyOpen(false)
-          setActiveItemId(null)
-          setBodyGroup(null)
-          setEquipmentTarget(null)
-          setReplacingItemId(null)
-          setMoreOpen(false)
-          setSaveTmplOpen(false)
-          setApplyTmplOpen(false)
-          setListOpen(false)
-          setNoteOpen(false)
-          setHistoryOpen(false)
-          setRenameOpen(false)
-          setManageOpen(false)
-          setNotice(blankNotice)
-          setLeaveAsk(true)
-          return
-        }
-        // leave 的返回值就是最新视图：直接带回今日单，省一次重拉。
-        const left = await api.leave(entryId, false)
-        if (!mountedRef.current) return
-        onBack(left)
-      } catch (err) {
-        if (!mountedRef.current) return
-        // 过了零点别再 leave：提示后返回键直接回今日单。
-        if (isPastMidnightError(err)) {
-          markPastMidnight()
-          return
-        }
-        setNotice({ text: "未能保存", tone: "error" })
-      } finally {
-        pendingRef.current = false
-        backLock.current = false
-        if (mountedRef.current) setPending(false)
-      }
-    })
+    instructionDraftsRef.current.set(item.id, values)
   }
 
-  function finishLeave(updateCondition) {
+  function keepEquipmentDraft(itemId, values) {
+    if (!values) {
+      equipmentDraftsRef.current.delete(itemId)
+      return
+    }
+    equipmentDraftsRef.current.set(itemId, values)
+  }
+
+  // 非阻塞离开：返回默认「只改今天」，一次返回就出去；今天确实改过内容时，
+  // 给今日单一条被动的「也记回病症」提示，想长期沿用再点，不强制任何人回答存档问题。
+  function handleBack() {
     if (pastMidnight) {
       onBack()
       return
@@ -418,11 +395,18 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       pendingRef.current = true
       setPending(true)
       try {
-        const left = await api.leave(entryId, updateCondition)
+        const latest = await api.entry(entryId)
         if (!mountedRef.current) return
-        onBack(left)
+        applyResult(latest)
+        // leave 的返回值就是最新视图：直接带回今日单，省一次重拉。
+        const left = await api.leave(entryId, false)
+        if (!mountedRef.current) return
+        onBack(left, latest.entry?.leaveAsk
+          ? { remember: { entryId, patientName: latest.entry.patientName || entry?.patientName || "" } }
+          : undefined)
       } catch (err) {
         if (!mountedRef.current) return
+        // 过了零点别再 leave：提示后返回键直接回今日单。
         if (isPastMidnightError(err)) {
           markPastMidnight()
           return
@@ -508,7 +492,6 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     if (!highlightTargets(item).length) return
     setNotice(blankNotice)
     closeSheets()
-    setLeaveAsk(false)
     setReselecting(false)
     setInspect(itemId)
   }
@@ -894,8 +877,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     renameOpen ||
     manageOpen ||
     moreOpen ||
-    Boolean(activeItem) ||
-    leaveAsk
+    Boolean(activeItem)
   const activeEquipmentType = activeItem
     ? equipmentTypes.find((type) => type.id === activeItem.equipmentTypeId) || null
     : null
@@ -1113,7 +1095,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         </div>
       </div>
 
-      {moreOpen && !leaveAsk ? (
+      {moreOpen ? (
         <Sheet title="更多" onClose={() => setMoreOpen(false)}>
           <Notice notice={notice} />
           <WorkflowControls key={entry.id} entry={entry} pending={pending} onSave={(input) => mutate(() => api.configureWorkflow(entryId, { ...input, expectedVersion: entryVersionRef.current }), { success: "执行安排已保存" })} />
@@ -1246,7 +1228,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         </Sheet>
       ) : null}
 
-      {assignOpen && !leaveAsk ? (
+      {assignOpen ? (
         <Sheet title="全部派给" onClose={() => setAssignOpen(false)}>
           <Notice notice={notice} />
           {entry.lastAssigneeId ? (
@@ -1288,7 +1270,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         </Sheet>
       ) : null}
 
-      {assignItem && !leaveAsk ? (
+      {assignItem ? (
         <Sheet title="派给谁" onClose={() => setItemAssignId(null)}>
           <Notice notice={notice} />
           <p className="patient-label">{targetTitle(assignItem.targetId, assignItem.side)}</p>
@@ -1319,7 +1301,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         </Sheet>
       ) : null}
 
-      {bodyGroup && !assignItem && !leaveAsk ? (
+      {bodyGroup && !assignItem ? (
         <Sheet
           title={targetTitle(bodyGroup.targetId, bodyGroup.side)}
           onClose={() => setBodyGroup(null)}
@@ -1412,7 +1394,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         </Sheet>
       ) : null}
 
-      {saveTmplOpen && !leaveAsk ? (
+      {saveTmplOpen ? (
         <Sheet title="存为模板" onClose={() => setSaveTmplOpen(false)}>
           <Notice notice={notice} />
           <p className="patient-label">{`把「${focusName}」今天这套存成模板，下次新病人一键套用`}</p>
@@ -1436,7 +1418,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         </Sheet>
       ) : null}
 
-      {applyTmplOpen && !leaveAsk ? (
+      {applyTmplOpen ? (
         <Sheet title="套用模板" onClose={() => setApplyTmplOpen(false)}>
           <Notice notice={notice} />
           <p className="muted">套用只添加步骤；整单替换并预览请用首页「吩咐」。</p>
@@ -1458,24 +1440,10 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         </Sheet>
       ) : null}
 
-      {activeItem && !leaveAsk ? (
+      {activeItem ? (
         <Sheet title={targetTitle(activeItem.targetId, activeItem.side)} onClose={() => setActiveItemId(null)}>
           <Notice notice={notice} />
-          <InstructionsEditor key={activeItem.id} item={activeItem} pending={pending} onSave={(patch) => mutate(() => withVersion((v) => api.patchItem(entryId, activeItem.id, patch, v)), { success: "操作说明已保存" })} />
-          {activeEquipment ? (
-            <EquipmentEditor
-              key={activeEquipmentEditorKey}
-              item={activeItem}
-              type={activeEquipmentType}
-              units={equipmentUnits}
-              linkedTitles={activeLinkedTitles}
-              pending={pending}
-              onSaveParameters={saveActiveEquipmentParameters}
-              onSelectUnit={selectActiveEquipmentUnit}
-              onSetStarted={setActiveEquipmentStarted}
-              onRequestReplace={requestEquipmentReplace}
-            />
-          ) : null}
+          {/* 项目卡顺序：先手法/方向/侧别/剂量/派工（每次都会用的），设备信息和操作说明放后面。 */}
           <p className="patient-label">手法</p>
           <div className="patient-techniques">
             {TECHNIQUES.map((technique) => (
@@ -1640,13 +1608,41 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
               </button>
             ))}
           </div>
+          {activeEquipment ? (
+            <EquipmentEditor
+              key={activeEquipmentEditorKey}
+              item={activeItem}
+              type={activeEquipmentType}
+              units={equipmentUnits}
+              linkedTitles={activeLinkedTitles}
+              pending={pending}
+              savedDraft={equipmentDraftsRef.current.get(activeItem.id)}
+              onDraftChange={(values) => keepEquipmentDraft(activeItem.id, values)}
+              onSaveParameters={saveActiveEquipmentParameters}
+              onSelectUnit={selectActiveEquipmentUnit}
+              onSetStarted={setActiveEquipmentStarted}
+              onRequestReplace={requestEquipmentReplace}
+            />
+          ) : null}
+          {/* 操作说明折叠收尾：有执行者反馈（待处理）时自动展开，主治好直接处理。 */}
+          <details className="patient-instructions-details" open={Boolean(activeItem.problem) || undefined}>
+            <summary>操作说明{activeItem.instructions || activeItem.caution || activeItem.position ? "（已填写）" : ""}</summary>
+            <InstructionsEditor
+              key={activeItem.id}
+              item={activeItem}
+              pending={pending}
+              draft={instructionDraftsRef.current.get(activeItem.id)}
+              onDraftChange={(values) => keepInstructionDraft(activeItem, values)}
+              onSave={(patch) => mutate(() => withVersion((v) => api.patchItem(entryId, activeItem.id, patch, v)), { success: "操作说明已保存" })}
+            />
+          </details>
           <button type="button" className="secondary" onClick={() => setActiveItemId(null)}>
             收起
           </button>
         </Sheet>
       ) : null}
 
-      {copyOpen && !leaveAsk ? (
+      {copyOpen ? (
         <Sheet title="复制" onClose={() => setCopyOpen(false)}>
           <Notice notice={notice} />
           <p className="patient-label">复制什么</p>
@@ -1707,7 +1703,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         </Sheet>
       ) : null}
 
-      {listOpen && !leaveAsk ? (
+      {listOpen ? (
         <ListPicker
           entry={entry}
           pairings={pairings}
@@ -1733,11 +1729,13 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
             mutate(() => api.addItem(entryId, targetId, side), { success: `已加 ${targetTitle(targetId, side)}` })
           }}
           onQuickAdd={quickAddParsed}
+          quickText={listQuickText}
+          onQuickText={setListQuickText}
           onClose={() => setListOpen(false)}
         />
       ) : null}
 
-      {equipmentTarget && !leaveAsk ? (
+      {equipmentTarget ? (
         <EquipmentPicker
           targetId={equipmentTarget.targetId}
           side={equipmentTarget.side}
@@ -1756,7 +1754,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         />
       ) : null}
 
-      {noteOpen && !leaveAsk ? (
+      {noteOpen ? (
         <Sheet title="备注 / 禁忌" onClose={() => setNoteOpen(false)}>
           <Notice notice={notice} />
           <p className="muted">禁忌和注意事项写在这里，今日单和病人页都会一直红字显示。</p>
@@ -1775,7 +1773,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         </Sheet>
       ) : null}
 
-      {renameOpen && !leaveAsk ? (
+      {renameOpen ? (
         <Sheet title="改姓名" onClose={() => setRenameOpen(false)}>
           <Notice notice={notice} />
           <form className="stack" noValidate onSubmit={submitRename}>
@@ -1797,7 +1795,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         </Sheet>
       ) : null}
 
-      {manageOpen && !leaveAsk ? (
+      {manageOpen ? (
         <Sheet title="档案" onClose={() => setManageOpen(false)}>
           <Notice notice={notice} />
           <p className="muted">归档不会删档案；历史天数和今日单上的条目仍保留。</p>
@@ -1833,7 +1831,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         </Sheet>
       ) : null}
 
-      {historyOpen && !leaveAsk ? (
+      {historyOpen ? (
         <Sheet title="来过几次" onClose={() => setHistoryOpen(false)}>
           <Notice notice={notice} />
           {(entry.history || []).length === 0 ? (
@@ -1852,20 +1850,6 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
               ))}
             </div>
           )}
-        </Sheet>
-      ) : null}
-
-      {leaveAsk ? (
-        <Sheet title="今天的改动要记回病症吗？">
-          <Notice notice={notice} />
-          <div className="patient-stack">
-            <button type="button" className="primary" disabled={pending} onClick={() => finishLeave(false)}>
-              留在今天
-            </button>
-            <button type="button" className="secondary" disabled={pending} onClick={() => finishLeave(true)}>
-              更新病症
-            </button>
-          </div>
         </Sheet>
       ) : null}
     </main>

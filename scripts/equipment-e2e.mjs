@@ -312,8 +312,8 @@ try {
   // 今日单全局吩咐：选今天已有病人，一句话再派 1 项。
   const beforeCommand = JSON.parse(fs.readFileSync(path.join(dataDir, "clinic.json"), "utf8"))
   const beforeItemCount = Object.values(beforeCommand.days).flatMap((day) => day.entries).find((row) => row.id === patient.entry.id).items.length
-  await clickButton(page, "吩咐")
-  await waitText(page, ["先选患者", "设备测试阿姨"])
+  await clickButton(page, "安排")
+  await waitText(page, ["搜病人或输新名字", "设备测试阿姨"])
   await page.locator(".today-command-patient").filter({ hasText: "设备测试阿姨" }).click()
   await waitText(page, ["换病人"])
   await page.waitForSelector(".today-command-input", { state: "visible" })
@@ -354,13 +354,19 @@ try {
   await page.reload({ waitUntil: "load" })
   await waitText(page, ["今日单", "我的任务"])
   await page.locator(".today-tab").filter({ hasText: "我的任务" }).click()
-  await waitText(page, ["我的任务", "开始设备", "左腓肠肌", "左比目鱼肌"])
+  await waitText(page, ["我的任务", "左腓肠肌", "左比目鱼肌"])
   await page.waitForFunction(() => /^\(\d+\) 治疗室派工$/.test(document.title))
-  const firstDeviceRow = page.locator(".today-my-wrap").filter({ hasText: "左腓肠肌" })
-  const secondDeviceRow = page.locator(".today-my-wrap").filter({ hasText: "左比目鱼肌" })
+  // 后续任务默认压缩成摘要行：点一下展开成完整执行卡再操作；已是当前卡/使用中则本来就展开。
+  const expandLater = async (text) => {
+    const later = page.locator(".today-my-later").filter({ hasText: text }).first()
+    if (await later.count()) await later.click()
+    return page.locator(".today-my-wrap").filter({ hasText: text }).first()
+  }
+  const firstDeviceRow = await expandLater("左腓肠肌")
   await firstDeviceRow.getByRole("button", { name: "开始设备", exact: true }).click()
   await waitText(page, ["使用中"])
   await waitText(page, ["等设备", "正在被", "请先结束"])
+  const secondDeviceRow = await expandLater("左比目鱼肌")
   if (!(await secondDeviceRow.getByRole("button", { name: "开始设备", exact: true }).isDisabled())) throw new Error("等待设备时不应允许开始")
   await firstDeviceRow.getByRole("button", { name: "结束设备", exact: true }).click()
   await waitText(page, ["现在可以做"])
@@ -368,10 +374,10 @@ try {
   await waitText(page, ["使用中"])
   await secondDeviceRow.getByRole("button", { name: "完成并下一步", exact: true }).click()
   await secondDeviceRow.waitFor({ state: "detached" })
-  console.log("9 我的任务队列与设备真实开始/冲突/结束/完成释放：通过")
+  console.log("9 我的任务队列（当前卡展开、后续摘要）与设备真实开始/冲突/结束/完成释放：通过")
 
   // 将医生的未完成项跨病人整批移交给小李；设备占用必须保持直到显式结束。
-  const shockwaveRow = page.locator(".today-my-wrap").filter({ hasText: "冲击波" }).first()
+  const shockwaveRow = await expandLater("冲击波")
   await shockwaveRow.getByRole("button", { name: "开始设备", exact: true }).click()
   await waitText(page, ["使用中"])
   const beforeHandoff = JSON.parse(fs.readFileSync(path.join(dataDir, "clinic.json"), "utf8"))
@@ -403,8 +409,8 @@ try {
   const newPatient = await post("/api/patients", { name: "未加入阿姨", conditionName: "左肩痛" })
   await post(`/api/entries/${newPatient.entry.id}/drop`, {})
   await page.reload({ waitUntil: "load" })
-  await waitText(page, ["今日单", "吩咐"])
-  await clickButton(page, "吩咐")
+  await waitText(page, ["今日单", "安排"])
+  await clickButton(page, "安排")
   await waitText(page, ["未加入今天", "未加入阿姨"])
   await page.locator(".today-command-patient").filter({ hasText: "未加入阿姨" }).click()
   await waitText(page, ["换病人"])

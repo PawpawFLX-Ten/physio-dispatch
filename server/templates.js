@@ -1,5 +1,5 @@
 // 病症模板：存一套手法、一键套用。
-import { assertExpectedVersion, fail, id } from "./helpers.js"
+import { assertExpectedVersion, entryVersion, fail, id } from "./helpers.js"
 import { instructionFields, remapPlanSide } from "../shared/workflow.js"
 
 
@@ -104,8 +104,13 @@ export const templateMethods = {
     this.day().entries.push(entry)
     this.save()
     this.rememberCreate(deviceId, contentKey, entry.id)
+    // 模板批量套用带短时撤销：档案没被动过就连人一起撤，动过则拒绝自动撤销。
+    const undoToken = this.registerUndo(deviceId, {
+      kind: "drop", entryId: entry.id, expectedVersion: entry.version, patientId: patient.id,
+      label: `从模板建档 ${patient.name}`,
+    })
     this.audit(deviceId, "从模板建档", { 病人: patient.name, 模板: template.name })
-    return this.entryView(deviceId, entry.id)
+    return { ...this.entryView(deviceId, entry.id), undoToken }
   },
 
   // 老病人来了新毛病：从模板生成一条病症，直接挂进今天这张单。
@@ -116,10 +121,13 @@ export const templateMethods = {
     const patient = this.patient(entry.patientId)
     const template = this.templateById(templateId)
     if (!template) fail(404, "找不到这个模板")
+    // 套模板前的整单快照：短时撤销回到套用前。
+    const prevEntry = structuredClone(entry)
     const condition = this.conditionFromTemplate(template, side)
+    let result
     if (mode === "today") {
       // 今日复用只追加到当前病症，不把每次套方案都写成一个新诊断。
-      const result = this.quickAdd({ deviceId, entryId, expectedVersion,
+      result = this.quickAdd({ deviceId, entryId, expectedVersion,
         chief: { targetId: condition.chiefSiteId, side: condition.chiefSide },
         items: condition.items.map((item) => {
           const input = { ...item }
@@ -130,12 +138,19 @@ export const templateMethods = {
           return input
         }),
       })
-      return result
+    } else {
+      patient.conditions.push(condition)
+      this.attachCondition(entry, patient, condition.id)
+      this.save()
+      result = this.entryView(deviceId, entry.id)
     }
-    patient.conditions.push(condition)
-    this.attachCondition(entry, patient, condition.id)
-    this.save()
+    const undoToken = this.registerUndo(deviceId, {
+      kind: "restore", entryId: entry.id, expectedVersion: entryVersion(entry),
+      snapshot: prevEntry, label: `套用模板 ${template.name}`,
+    })
+    // mode=condition 时新建的病症档案也一起撤掉。
+    if (mode !== "today") this.undoOps.get(deviceId).removedConditionId = condition.id
     this.audit(deviceId, "模板加入今天", { 病人: patient.name, 模板: template.name })
-    return this.entryView(deviceId, entry.id)
+    return { ...result, undoToken }
   },
 }
