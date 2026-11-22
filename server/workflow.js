@@ -32,8 +32,16 @@ export const workflowMethods = {
     const entry = this.entryById(entryId)
     assertExpectedVersion(entry, expectedVersion)
     if (sequential !== undefined && typeof sequential !== "boolean") fail(400, "顺序设置不对")
-    if (sequential !== undefined) entry.sequential = sequential
-    if (bedLabel !== undefined) entry.bedLabel = String(bedLabel || "").trim().slice(0, 60)
+    const nextSequential = sequential !== undefined ? sequential : Boolean(entry.sequential)
+    const nextBedLabel = bedLabel !== undefined ? String(bedLabel || "").trim().slice(0, 60) : (entry.bedLabel || "")
+    // 顺序、床位、负责主治都没变：空操作，不写盘也不惊动别人的手机。
+    const changed =
+      nextSequential !== Boolean(entry.sequential) ||
+      nextBedLabel !== (entry.bedLabel || "") ||
+      entry.supervisorId !== staff.id
+    if (!changed) return this.entryView(deviceId, entryId)
+    entry.sequential = nextSequential
+    entry.bedLabel = nextBedLabel
     entry.supervisorId = staff.id
     bumpEntryVersion(entry)
     this.save()

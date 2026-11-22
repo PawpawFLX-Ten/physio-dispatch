@@ -600,7 +600,10 @@ export const entryMethods = {
   setPatientNote({ deviceId, patientId, note }) {
     this.requireStaff(deviceId)
     const patient = this.patient(patientId)
-    patient.note = String(note || "").trim().slice(0, 200)
+    const next = String(note || "").trim().slice(0, 200)
+    // 备注没变不写盘：顺手点一下保存不该惊动其他手机。
+    if ((patient.note || "") === next) return this.view(deviceId)
+    patient.note = next
     this.save()
     this.audit(deviceId, "改备注", { 病人: patient.name })
     return this.view(deviceId)
@@ -611,6 +614,7 @@ export const entryMethods = {
     const trimmed = String(name || "").trim()
     if (!trimmed) fail(400, "请填写病人姓名")
     const patient = this.patient(patientId)
+    if (patient.name === trimmed) return this.view(deviceId)
     const clash = this.state.patients.find((row) => row.id !== patientId && row.name === trimmed)
     if (clash) fail(400, `已有叫${trimmed}的病人`)
     const before = patient.name
@@ -722,6 +726,7 @@ export const entryMethods = {
     if (!this.condition(patient, conditionId) || !entry.conditionIds.includes(conditionId)) {
       fail(404, "找不到病症")
     }
+    if (entry.focusConditionId === conditionId) return this.entryView(deviceId, entry.id)
     entry.focusConditionId = conditionId
     bumpEntryVersion(entry)
     this.save()
@@ -736,13 +741,17 @@ export const entryMethods = {
       fail(400, "这个位置不能当作要治的地方")
     }
     const entry = this.entryById(entryId)
-    entry.chiefSiteId = targetId
-    entry.chiefSide = normalizeSide(side)
+    const nextSide = normalizeSide(side)
     // 只输名字建的新病人病症还叫「新病症」：定了要治的地方后自动改成可读的名字（如「左膝」）。
-    if (entry.conditionIds.length === 1) {
-      const condition = this.condition(this.patient(entry.patientId), entry.conditionIds[0])
-      if (condition && condition.name === "新病症") condition.name = targetTitle(targetId, normalizeSide(side))
+    const soleCondition = entry.conditionIds.length === 1 ? this.condition(this.patient(entry.patientId), entry.conditionIds[0]) : null
+    const needsRename = Boolean(soleCondition && soleCondition.name === "新病症")
+    // 重复点同一个位置（点选时常见）不写盘、不推版本。
+    if (entry.chiefSiteId === targetId && (entry.chiefSide || null) === nextSide && !needsRename) {
+      return this.entryView(deviceId, entry.id)
     }
+    entry.chiefSiteId = targetId
+    entry.chiefSide = nextSide
+    if (needsRename) soleCondition.name = targetTitle(targetId, nextSide)
     touchDiverged(entry)
     bumpEntryVersion(entry)
     this.save()
@@ -1034,6 +1043,10 @@ export const entryMethods = {
       candidate.dose = { minutes }
     }
 
+    // 无实际变化（重复点完成、重复开始、改回同一个人…）不写盘、不推版本、不广播：
+    // 别的手机不该因为一次空操作白刷一遍。派工没变化时也不重记「上次派给谁」。
+    if (JSON.stringify(candidate) === JSON.stringify(item)) return this.entryView(deviceId, entry.id)
+
     Object.assign(item, candidate)
     if (patientAssigneeId) this.patient(entry.patientId).lastAssigneeId = patientAssigneeId
     if (touched) touchDiverged(entry)
@@ -1086,12 +1099,14 @@ export const entryMethods = {
     // 删除也带期望版本：别人刚改过这张单时别盲目删，让客户端重拉后再说。
     assertExpectedVersion(entry, expectedVersion)
     const item = entry.items.find((item) => item.id === itemId)
-    if (item?.startedAt) fail(409, "设备仍在使用，请先结束使用再删除")
+    // 已经不在清单里：重复删除按达成处理，不白写一遍盘。
+    if (!item) return this.entryView(deviceId, entry.id)
+    if (item.startedAt) fail(409, "设备仍在使用，请先结束使用再删除")
     entry.items = entry.items.filter((item) => item.id !== itemId)
     touchDiverged(entry)
     bumpEntryVersion(entry)
     this.save()
-    this.audit(deviceId, "去掉一项", { 项: item ? targetTitle(item.targetId, item.side || null) : itemId })
+    this.audit(deviceId, "去掉一项", { 项: targetTitle(item.targetId, item.side || null) })
     return this.entryView(deviceId, entry.id)
   },
 
@@ -1158,7 +1173,10 @@ export const entryMethods = {
     if (ids.length !== entry.items.length || ids.some((itemId) => !map.has(itemId))) {
       fail(400, "顺序不完整")
     }
-    entry.items = ids.map((itemId) => map.get(itemId))
+    const nextItems = ids.map((itemId) => map.get(itemId))
+    // 顺序没变（按原样再拖一次）不落盘、不推版本：别人的手机不用白刷新。
+    if (nextItems.every((item, at) => item === entry.items[at])) return this.entryView(deviceId, entry.id)
+    entry.items = nextItems
     touchDiverged(entry)
     bumpEntryVersion(entry)
     this.save()
@@ -1172,9 +1190,12 @@ export const entryMethods = {
     if (!person) fail(404, "找不到这个人")
     const entry = this.entryById(entryId)
     assertExpectedVersion(entry, expectedVersion)
+    const patient = this.patient(entry.patientId)
+    // 所有人本来就已经派给这个人、档案也记的是他：空操作，不写盘。
+    const changed = entry.items.some((item) => item.assigneeId !== assigneeId) || patient.lastAssigneeId !== assigneeId
+    if (!changed) return this.entryView(deviceId, entry.id)
     for (const item of entry.items) item.assigneeId = assigneeId
     // 记住这个病人上次派给谁，下次「全部派给」一键照旧。
-    const patient = this.patient(entry.patientId)
     patient.lastAssigneeId = assigneeId
     bumpEntryVersion(entry)
     this.save()
@@ -1270,6 +1291,13 @@ export const entryMethods = {
     this.requireStaff(deviceId)
     const entry = this.entryById(entryId)
     const patient = this.patient(entry.patientId)
+    // 离开前先记一份「要写回的那些病症」和本轮是否已答，写完比对：
+    // 没有任何实际变化就不落盘、不广播（反复进出病人页不该惊动其他手机）。
+    const snapshot = () => JSON.stringify({
+      acked: Boolean(entry.divergedAcked),
+      conditions: entry.conditionIds.map((conditionId) => this.condition(patient, conditionId)).filter(Boolean),
+    })
+    const before = snapshot()
     for (const conditionId of entry.conditionIds) {
       const condition = this.condition(patient, conditionId)
       if (!condition) continue
@@ -1277,6 +1305,7 @@ export const entryMethods = {
     }
     // 答过这一轮就不再问：再改动（leaveAsk 重新亮起）前，反复进出病人页都直接走。
     entry.divergedAcked = !updateCondition
+    if (snapshot() === before) return this.entryView(deviceId, entry.id)
     this.save()
     this.audit(deviceId, "离开病人页", { 回写病症: updateCondition })
     return this.entryView(deviceId, entry.id)

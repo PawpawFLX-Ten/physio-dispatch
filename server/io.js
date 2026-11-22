@@ -28,6 +28,29 @@ export const ioMethods = {
     }
   },
 
+  // 最近一份自动备份的时间和份数：设置页据此显示「备份健康」，不用人翻文件夹。
+  // 每次 session 都查一遍目录不划算，缓存一分钟。
+  backupHealth() {
+    const now = Date.now()
+    if (this.backupHealthCache && now - this.backupHealthCache.at < 60_000) {
+      return this.backupHealthCache.value
+    }
+    let value = null
+    try {
+      const dir = this.backupDir()
+      const files = this.backupFiles(dir)
+      if (files.length) {
+        const newest = files[files.length - 1]
+        const stat = fs.statSync(path.join(dir, newest))
+        value = { lastAt: new Date(stat.mtimeMs).toISOString(), count: files.length }
+      }
+    } catch {
+      value = null
+    }
+    this.backupHealthCache = { at: now, value }
+    return value
+  },
+
   // 保存前把上一份完整数据抄进 backups。同一分钟内只抄一次，太频繁没有必要。
   backup() {
     try {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react"
 import { api } from "../api.js"
 import {
   DIRECTIONS,
@@ -17,7 +17,11 @@ import { highlightTargets, itemsOnSpot } from "@shared/body-marks.js"
 import { findTodayMark, painByOrder } from "@shared/today-marks.js"
 import { instructionFields } from "@shared/workflow.js"
 import { useBackLayer } from "../back-layer.js"
-import { BodyStage } from "./BodyStage.jsx"
+// 人体舞台单独成包：Three.js 和模型加载逻辑只在真正展开人体时下载；
+// 收起人体、只用清单/搜索的患者完全不花这份流量。
+const BodyStage = lazy(() =>
+  import("./BodyStage.jsx").then((module) => ({ default: module.BodyStage })),
+)
 import { EquipmentEditor } from "./patient/EquipmentEditor.jsx"
 import { EquipmentPicker } from "./patient/EquipmentPicker.jsx"
 import { ListPicker } from "./patient/ListPicker.jsx"
@@ -960,15 +964,25 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
             <button type="button" className="patient-stage-tuck" onClick={() => setModelTucked(true)}>
               收起人体
             </button>
-            <BodyStage
-              chiefSiteId={entry.chiefSiteId}
-              chiefSide={entry.chiefSide}
-              items={entry.items || []}
-              painByOrder={inspectNames.length ? NO_MODEL_PAIN : modelPain}
-              highlightTargets={inspectFocus}
-              reselecting={reselecting}
-              onSelect={stableSelect}
-            />
+            {/* 人体包尚未下载时给一块和画布同高的占位，避免清单跳动；清单本身照常可操作。 */}
+            <Suspense
+              fallback={(
+                <div className="patient-stage-fallback" role="status">
+                  <p>正在加载人体…</p>
+                  <p className="muted">清单和搜索可以先用来开单</p>
+                </div>
+              )}
+            >
+              <BodyStage
+                chiefSiteId={entry.chiefSiteId}
+                chiefSide={entry.chiefSide}
+                items={entry.items || []}
+                painByOrder={inspectNames.length ? NO_MODEL_PAIN : modelPain}
+                highlightTargets={inspectFocus}
+                reselecting={reselecting}
+                onSelect={stableSelect}
+              />
+            </Suspense>
           </>
         )}
         {inspectNames.length ? (

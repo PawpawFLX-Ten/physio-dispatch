@@ -42,7 +42,7 @@ test("照上次安排后可短时撤销；别人改过后拒绝自动撤销", (t
 
   // 撤销后重新照旧，这一版被别人动过 → 版本保护拒绝，绝不猜着回滚。
   const again = store.repeatLastDay({ deviceId: "doc", patientId })
-  store.patchItem({ deviceId: "doc", entryId: again.entry.id, itemId: again.entry.items[0].id, patch: { assigneeId: null } })
+  store.patchItem({ deviceId: "doc", entryId: again.entry.id, itemId: again.entry.items[0].id, patch: { dose: { minutes: 9 } } })
   assert.throws(() => store.undoLastAction({ deviceId: "doc", token: again.undoToken }), /别人刚改过/)
   store.dropEntry({ deviceId: "doc", entryId: again.entry.id })
 })

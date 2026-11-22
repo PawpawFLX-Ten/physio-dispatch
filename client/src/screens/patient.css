@@ -89,6 +89,18 @@
   max-height: 100%;
 }
 
+/* 人体包还在下载：占住同样高度，清单不跳动；这里不值得放骨架动画，文字够了。 */
+.patient-stage-fallback {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--card-2);
+  font-size: 15px;
+}
+
 /* 收起人体：清单占回整个下半屏，只留一条要治哪里的横幅。 */
 .patient-stage.is-tucked {
   height: auto;

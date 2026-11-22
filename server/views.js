@@ -37,6 +37,8 @@ export const viewMethods = {
       patients: this.patientList(),
       templates: this.templateList(),
       lastExportAt: typeof this.state.lastExportAt === "string" ? this.state.lastExportAt : null,
+      // 局域网版：最近一份自动备份的时间；云端没有本地备份目录，返回 null（备份面板单独列）。
+      backup: typeof this.backupHealth === "function" ? this.backupHealth() : null,
       // 常见搭配：设置里改过的覆盖默认，加项面板照这张表出芯片。
       pairings: mergedPairings(this.state.pairings),
     }

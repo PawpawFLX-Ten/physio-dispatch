@@ -83,13 +83,28 @@ export default function App() {
     }
   }
 
-  // 空闲时预取病人页的懒包（three.js + 模型加载逻辑）：第一次点病人行不用现场下几百 KB。
+  // 首屏 session 成功、页面可交互之后，空闲时预取病人页的懒包：
+  // 第一次点病人行不用现场下载，又不和首屏数据抢网络。
+  // 人体包（Three.js）只在没收起人体、且没有省流量模式时预取；模型仍在真正展开时再下。
   useEffect(() => {
+    if (snap?.stage !== "ready") return undefined
+    let cancelled = false
     const idle = window.requestIdleCallback || ((fn) => window.setTimeout(fn, 1500))
-    idle(() => {
+    const handle = idle(() => {
+      if (cancelled) return
       import("./screens/PatientDay.jsx").catch(() => {})
+      const saveData = navigator.connection?.saveData === true
+      if (!saveData && localStorage.getItem("physio-model-tucked") !== "1") {
+        import("./screens/BodyStage.jsx").catch(() => {})
+      }
     })
-  }, [])
+    return () => {
+      cancelled = true
+      if (typeof window.cancelIdleCallback === "function" && typeof handle === "number") {
+        window.cancelIdleCallback(handle)
+      }
+    }
+  }, [snap?.stage])
 
   useEffect(() => {
     refresh().catch((err) => setError(err.message))

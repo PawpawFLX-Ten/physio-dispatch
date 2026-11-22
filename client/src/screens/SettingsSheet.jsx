@@ -179,6 +179,15 @@ export function SettingsSheet({ snap, pending, error, run, onClose, onRefresh })
                     ? `上次导出：${new Date(snap.lastExportAt).toLocaleString("zh-CN", { hour12: false })}`
                     : "还没有导出过，建议每周拷一份到 U 盘或网盘。"}
                 </p>
+                {/* 本机自动备份健康：不需要人翻数据目录，设置页就能看到最近一次备份。 */}
+                {snap.backup?.lastAt ? (
+                  <p className="muted">
+                    {`本机自动备份：${new Date(snap.backup.lastAt).toLocaleString("zh-CN", { hour12: false })}（现有 ${snap.backup.count} 份）`}
+                  </p>
+                ) : null}
+                {snap.backup === null && (snap.patients || []).length ? (
+                  <p className="muted">还没有自动备份；第一次改动数据时会自动生成。</p>
+                ) : null}
                 {exportAgeDays != null && exportAgeDays >= 7 ? (
                   <p className="error">已经超过 7 天没导出，建议现在拷一份机外备份。</p>
                 ) : null}
