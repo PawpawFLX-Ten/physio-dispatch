@@ -305,6 +305,16 @@ export function parseQuickOrder(text, options = {}) {
   }
 
   const allAssignedTogether = assignee && items.every((item) => item.assigneeId === assignee.id)
+  // 供上层做「正向限定」：这句话里到底出现了哪些非目标成分。
+  // 纯改派只允许「目标短语 + 派给某人」，任何手法/剂量/方向/设备/其他人名都必须走正常解析。
+  const kinds = {
+    side: tokens.some((token) => token.kind === "side"),
+    technique: tokens.some((token) => token.kind === "technique"),
+    direction: tokens.some((token) => token.kind === "direction"),
+    dose: tokens.some((token) => token.kind === "dose"),
+    equipment: tokens.some((token) => token.kind === "equipment"),
+    assignee: tokens.some((token) => token.kind === "assignee"),
+  }
   return {
     chief,
     items,
@@ -313,6 +323,7 @@ export function parseQuickOrder(text, options = {}) {
     assigneeName: allAssignedTogether ? assignee.name : assignee ? "分步派工" : "",
     omitted,
     issues,
+    kinds,
   }
 }
 

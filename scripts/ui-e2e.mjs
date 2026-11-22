@@ -538,6 +538,41 @@ try {
   if (!secondSees) throw new Error("单人时还在问身份或露出派工标签")
   console.log("8 单人免选身份 + 派工界面自动收起：通过")
 
+  // 分包失败兜底：人体 chunk 被拦截时，病人页只替换模型区，清单/搜索照常可用。
+  const brokenBody = await browser.newContext({
+    viewport: { width: 430, height: 932 },
+    storageState: await doctor.ctx.storageState(),
+    // 禁用 SW：否则分包请求由 service worker 代取，Playwright 的路由拦截不到。
+    serviceWorkers: "block",
+  })
+  await brokenBody.route("**/assets/BodyStage-*.js", (route) => route.abort())
+  const brokenBodyPage = await brokenBody.newPage()
+  await brokenBodyPage.goto(`${BASE}/?device=1`, { waitUntil: "load" })
+  await waitText(brokenBodyPage, ["今日单"])
+  await clickButton(brokenBodyPage, "王阿姨")
+  await waitText(brokenBodyPage, ["人体暂时不可用", "清单、搜索和派工照常可用"])
+  await clickButton(brokenBodyPage, "加项")
+  await waitText(brokenBodyPage, ["常见搭配"])
+  await brokenBody.close()
+  console.log("9 人体分包失败只替换模型区，清单照常可用：通过")
+
+  // 病人页 chunk 失败：应用不白屏，能重新载入或回今日单。
+  const brokenEntry = await browser.newContext({
+    viewport: { width: 430, height: 932 },
+    storageState: await doctor.ctx.storageState(),
+    serviceWorkers: "block",
+  })
+  await brokenEntry.route("**/assets/PatientDay-*.js", (route) => route.abort())
+  const brokenEntryPage = await brokenEntry.newPage()
+  await brokenEntryPage.goto(`${BASE}/?device=1`, { waitUntil: "load" })
+  await waitText(brokenEntryPage, ["今日单"])
+  await clickButton(brokenEntryPage, "王阿姨")
+  await waitText(brokenEntryPage, ["病人页没加载成功", "回今日单"])
+  await clickButton(brokenEntryPage, "回今日单")
+  await waitText(brokenEntryPage, ["今日单", "王阿姨"])
+  await brokenEntry.close()
+  console.log("10 病人页分包失败有兜底并可返回今日单：通过")
+
   console.log("UI_E2E_OK")
   fs.rmSync(dataDir, { recursive: true, force: true })
   fs.rmSync(soloDir, { recursive: true, force: true })

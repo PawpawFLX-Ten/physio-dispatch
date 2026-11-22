@@ -180,12 +180,15 @@ export function SettingsSheet({ snap, pending, error, run, onClose, onRefresh })
                     : "还没有导出过，建议每周拷一份到 U 盘或网盘。"}
                 </p>
                 {/* 本机自动备份健康：不需要人翻数据目录，设置页就能看到最近一次备份。 */}
+                {snap.backup?.error ? (
+                  <p className="error">{`自动备份失败：${snap.backup.error}。主数据仍会保存；请检查 data/backups 的权限或磁盘空间。`}</p>
+                ) : null}
                 {snap.backup?.lastAt ? (
                   <p className="muted">
                     {`本机自动备份：${new Date(snap.backup.lastAt).toLocaleString("zh-CN", { hour12: false })}（现有 ${snap.backup.count} 份）`}
                   </p>
                 ) : null}
-                {snap.backup === null && (snap.patients || []).length ? (
+                {snap.hosting !== "cloudflare" && snap.backup === null && (snap.patients || []).length ? (
                   <p className="muted">还没有自动备份；第一次改动数据时会自动生成。</p>
                 ) : null}
                 {exportAgeDays != null && exportAgeDays >= 7 ? (

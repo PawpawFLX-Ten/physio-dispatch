@@ -1,6 +1,5 @@
 // 病人页的纯函数和常量：不碰 React、不碰 this，好测好搬。
 import { techniqueLabel, directionLabel, doseLabel, hasSides, targetById, targetTitle } from "@shared/catalog.js"
-import { instructionFields } from "@shared/workflow.js"
 
 export const blankNotice = { text: "", tone: "ok" }
 export const pastMidnightNotice = {
@@ -40,24 +39,8 @@ export function conditionText(entry) {
     .join("、")
 }
 
-// 撤销恢复用的持久化字段快照（不含界面展示名）。
-export function itemSnapshot(item) {
-  return {
-    ...instructionFields(item),
-    id: item.id,
-    conditionId: item.conditionId,
-    sourceItemId: item.sourceItemId ?? null,
-    targetId: item.targetId,
-    side: item.side || null,
-    technique: item.technique,
-    direction: item.direction,
-    dose: item.dose == null ? item.dose : structuredClone(item.dose),
-    assigneeId: item.assigneeId || null,
-    done: Boolean(item.done),
-    completedBy: item.completedBy || null,
-    completedAt: item.completedAt || null,
-  }
-}
+// 撤销恢复用的持久化字段快照在 shared 里，单测能直接覆盖设备字段是否带全。
+export { itemSnapshot } from "@shared/item-snapshot.js"
 
 // 完成时刻只看时分：条目行和来过几次都印「HH:MM」。
 export function clockOf(iso) {

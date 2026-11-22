@@ -13,6 +13,16 @@ function myTaskKey(task) {
   return task?.itemId || task?.id || `${task?.entryId}:${task?.order}`
 }
 
+// 今日单视图记忆：点过「我的任务/按人/按设备」才记住；没有偏好时仍是原来的「全部」。
+function storedTodayView() {
+  try {
+    const value = localStorage.getItem("physio-today-view")
+    return value === "mine" || value === "staff" || value === "equipment" ? value : "all"
+  } catch {
+    return "all"
+  }
+}
+
 // 撞单自动重试的安全阀：设备任务必须已开始使用；这一项的工作内容
 // （剂量/手法/侧别/设备/参数）被别人改过就停手，让用户看清楚再完成。
 function canAutoComplete(item, knownSig) {
@@ -22,7 +32,7 @@ function canAutoComplete(item, knownSig) {
   return true
 }
 
-export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRememberDone, onRefresh, onSnap, onOpen }) {
+export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRememberDone, onUndoable, onRefresh, onSnap, onOpen }) {
   const today = snap.today || []
   const [banner, setBanner] = useState("")
   const [error, setError] = useState("")
@@ -30,13 +40,10 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   // 「安排」是加入病人和吩咐合并后的唯一入口；面板常驻（hidden），误关草稿不丢。
   const [arrangeOpen, setArrangeOpen] = useState(false)
   const [commandNotice, setCommandNotice] = useState("")
-  // 最近一次批量操作（照旧/吩咐/套模板/移交）：给「打开/撤销」，代替事前确认框。
-  const [lastAction, setLastAction] = useState(null)
-  const lastActionTimer = useRef(null)
   const [handoffGroup, setHandoffGroup] = useState(null)
-  const [mineOnly, setMineOnly] = useState(() => localStorage.getItem("physio-today-view") === "mine")
-  const [staffView, setStaffView] = useState(false)
-  const [equipmentView, setEquipmentView] = useState(false)
+  const [mineOnly, setMineOnly] = useState(() => storedTodayView() === "mine")
+  const [staffView, setStaffView] = useState(() => storedTodayView() === "staff")
+  const [equipmentView, setEquipmentView] = useState(() => storedTodayView() === "equipment")
   // 我的任务队列：手动展开过的后续任务（当前项和使用中设备项默认展开，不用记）。
   const [expandedKeys, setExpandedKeys] = useState(() => new Set())
   const prevMineCount = useRef(null)
@@ -60,32 +67,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
     setHandoffGroup(null)
   })
 
-  // 批量操作的「打开/撤销」提示条：30 秒后自动收起。
-  useEffect(() => {
-    if (!lastAction) return undefined
-    clearTimeout(lastActionTimer.current)
-    lastActionTimer.current = setTimeout(() => setLastAction(null), 30_000)
-    return () => clearTimeout(lastActionTimer.current)
-  }, [lastAction])
-
-  function undoLastAction() {
-    const action = lastAction
-    if (!action?.undoToken || pendingRef.current) return
-    pendingRef.current = true
-    setPending(true)
-    setError("")
-    Promise.resolve(api.undoToday(action.undoToken))
-      .then((next) => {
-        setLastAction(null)
-        onSnap(next)
-        setCommandNotice("已撤销刚才的操作")
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : "未能撤销"))
-      .finally(() => {
-        pendingRef.current = false
-        setPending(false)
-      })
-  }
+  // 批量操作的「打开/撤销」提示条由 App 统一展示（点打开进病人页也不丢），这里只上报。
 
   useEffect(() => {
     if (!commandNotice) return undefined
@@ -154,6 +136,15 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
       .sort((left, right) => Number(Boolean(right.startedAt)) - Number(Boolean(left.startedAt)) || Number(right.canExecute !== false) - Number(left.canExecute !== false) || (left.order ?? 0) - (right.order ?? 0))
   }, [snap.myTasks])
   const myCompletedCount = myTasks ? myTasks.filter((task) => task.done).length : 0
+  // 第一个真正可执行的任务：当前卡按它展开（使用中设备出问题后也能自动露出下一条）。
+  const firstExecutableIndex = myOpenTasks.findIndex((task) => task.canExecute !== false)
+
+  // 记忆的「按人」视图在单人房间不存在：自动落回我的任务，避免打开像是空列表。
+  useEffect(() => {
+    if (staffView && (snap.staff?.length || 0) <= 1) {
+      selectTodayView("mine")
+    }
+  }, [staffView, snap.staff?.length])
   // 病人多时今日单也能搜（和加入病人一个习惯：汉字/拼音首字母都行），人少时不占地方。
   const [todayQuery, setTodayQuery] = useState("")
   const filteredToday = useMemo(() => {
@@ -173,8 +164,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
     if (!multi) {
       prevMineCount.current = null
       return
-    }
-    const mineCount = today.reduce(
+    }    const mineCount = today.reduce(
       (sum, entry) => sum + (entry.mineTotal || 0) - (entry.mineDone || 0),
       0,
     )
@@ -312,16 +302,16 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   // 微信内置浏览器调不起系统打印：别放一个点了没反应的按钮。
   const canPrint = !/MicroMessenger/i.test(navigator.userAgent)
 
-  // 安排面板里完成了某个动作：亮「打开/撤销」提示条（有撤销标识时）。
+  // 安排面板里完成了某个动作：上报给 App 的撤销条（有撤销标识时），这里只留一句成功提示。
   function handleArrangeAction(action) {
-    setLastAction(action || null)
+    onUndoable?.(action || null)
     if (action?.text) setCommandNotice(action.text)
   }
 
   function finishHandoff(result) {
     setHandoffGroup(null)
     const count = result?.handoff?.count ?? 0
-    setLastAction(result?.undoToken
+    onUndoable?.(result?.undoToken
       ? { text: `已移交 ${count} 项`, undoToken: result.undoToken }
       : null)
     setCommandNotice(`已移交 ${count} 项`)
@@ -562,8 +552,10 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                     const key = myTaskKey(task)
                     const busy = busyTaskId === key
                     const locked = Boolean(busyTaskId) && !busy
-                    const isCurrent = myIndex === 0 && task.canExecute !== false
                     const inUse = Boolean(task.startedAt)
+                    // 当前项按「第一个真正可执行的任务」算：使用中设备出问题后，
+                    // 后面那条可执行任务也会自动展开，而不是永远压在摘要里。
+                    const isCurrent = myIndex === firstExecutableIndex
                     // 默认只完整展开「当前可执行项 + 使用中的设备项」；后续任务压成一行摘要，
                     // 点开再看完整内容，避免整屏执行卡造成的长滚动。
                     if (!isCurrent && !inUse && !expandedKeys.has(key)) {
@@ -701,6 +693,9 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                     {showComplete && entry.mineNextName ? (
                       <span className="today-conditions">{`当前：${entry.mineNextName}`}</span>
                     ) : null}
+                    {showComplete && entry.mineNextTodayLine ? (
+                      <span className="today-today-line">{entry.mineNextTodayLine}</span>
+                    ) : null}
                     <span className="today-count">
                       {inline ? `${entry.mineDone}/${entry.mineTotal}` : `${entry.doneCount}/${entry.total}`}
                     </span>
@@ -733,20 +728,6 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
           安排
         </button>
       </div>
-      {lastAction ? (
-        <div className="today-last-action" role="status">
-          <span>{lastAction.text}</span>
-          <span className="today-remember-actions">
-            {lastAction.entryId ? (
-              <button type="button" className="today-gear" disabled={pending} onClick={() => onOpen(lastAction.entryId)}>打开</button>
-            ) : null}
-            {lastAction.undoToken ? (
-              <button type="button" className="today-gear" disabled={pending} onClick={undoLastAction}>撤销</button>
-            ) : null}
-            <button type="button" className="today-gear" disabled={pending} onClick={() => setLastAction(null)}>知道了</button>
-          </span>
-        </div>
-      ) : null}
       <ArrangeSheet
         snap={snap}
         hidden={!arrangeOpen}
@@ -754,6 +735,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
         onSnap={onSnap}
         onOpen={onOpen}
         onAction={handleArrangeAction}
+        onReconcile={onRefresh}
       />
       {handoffGroup ? (
         <TodayHandoffSheet

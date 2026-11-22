@@ -79,6 +79,8 @@ export class DurableClinicStore extends ClinicCore {
     this.dirty = false
     this.pendingAudit = []
     this.sequence = this.sql.exec("SELECT value FROM runtime WHERE key = 'sequence'").toArray()[0]?.value || 0
+    // 云端响应乱序守卫用同一套 revision：初始等于已提交序号。
+    this.revision = this.sequence
   }
 
   save() { this.dirty = true }
@@ -147,10 +149,14 @@ export class DurableClinicStore extends ClinicCore {
           }
           nextSequence += 1
           this.sql.exec("INSERT INTO runtime (key, value) VALUES ('sequence', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", nextSequence)
+          // 视图在 handler 里先构造，这里把 revision 对齐到真实提交后的序号。
+          this.revision = nextSequence
         }
         for (const row of this.pendingAudit) this.sql.exec("INSERT INTO audit (at, email, who, action, detail) VALUES (?, ?, ?, ?, ?)", row.at, row.email, row.who, row.action, row.detail)
         if (this.pendingAudit.length) this.sql.exec("DELETE FROM audit WHERE id <= (SELECT id FROM audit ORDER BY id DESC LIMIT 1 OFFSET 9999)")
-        if (result?.stage) result = { ...result, hosting: "cloudflare", cloudDataLimit: CLOUD_DATA_LIMIT }
+        if (result?.stage) {
+          result = { ...result, hosting: "cloudflare", cloudDataLimit: CLOUD_DATA_LIMIT, revision: nextSequence }
+        }
         return JSON.stringify(result)
       })
       this.records = nextRecords

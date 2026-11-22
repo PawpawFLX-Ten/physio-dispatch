@@ -7,14 +7,28 @@ const numberOf = (value) => Number(value) || digits[value] || 0
 const ordinal = /第([0-9]+|[一二两三四五六七八九十])(?:项|步|个)/
 const splitClauses = (text) => text.split(/[，,。；;\n]+|然后|接着/).map((part) => part.trim()).filter(Boolean)
 
-// 「股四头肌交给小李」是改派现有项，不是新增一条。
-// 判据：去掉「派给/交给/给＋人名」之后，剩下的话里没有任何手法/剂量/方向/改动词，
-// 才算纯改派；一旦还说了按摩、分钟这类工作内容，就按正常加项走。
-function isPureReassign(clause, person) {
-  if (!person) return false
-  let rest = clause
-  for (const prefix of ["派给", "交给", "给"]) rest = rest.split(`${prefix}${person.name}`).join(" ")
-  return !/分钟|小时|刻钟|组|次|按摩|揉|松解|放松|牵伸|拉伸|器械|训练|只做|先做|再做|加上|新增|移到|改成|改为|调整/.test(rest)
+// 纯改派的正向限定：整句只能是「目标短语 + 派给/交给/给 + 唯一人名」，人名必须在句尾。
+// 不维护“要忽略的词”黑名单——任何多出来的手法、剂量、方向、设备或第二个人名，
+// 都会让这句话退回正常解析（认不出就阻断），绝不静默丢掉半句话。
+function parsePureReassign(clause, person, options) {
+  if (!person) return null
+  const suffix = ["派给", "交给", "给"].map((verb) => `${verb}${person.name}`).find((text) => clause.endsWith(text))
+  if (!suffix) return null
+  const targetText = clause.slice(0, -suffix.length).trim()
+  if (!targetText) return null
+  const parsed = parseQuickOrder(targetText, options)
+  if (!parsed.items.length || parsed.unknown.length || parsed.issues.length || parsed.omitted.length) return null
+  const kinds = parsed.kinds || {}
+  if (kinds.technique || kinds.direction || kinds.dose || kinds.equipment || kinds.assignee) return null
+  return { targetText, parsed }
+}
+
+// 「同名项目不止一项」只在真的同名（同 target，且没说左右）时才算歧义；
+// 「股四头肌和腘绳肌」是不同目标，不应被当成同名。
+function ambiguousMatches(text, items, indexes) {
+  if (indexes.length < 2) return false
+  if (/各|全部|整套|整单|都|左|右|两侧|两边|双/.test(text)) return false
+  return indexes.some((at) => indexes.filter((other) => items[other].targetId === items[at].targetId).length > 1)
 }
 
 function selectedIndexes(text, items, options, issues) {
@@ -29,7 +43,7 @@ function selectedIndexes(text, items, options, issues) {
   const parsed = parseQuickOrder(text.replace(/今天|不做|不要做|别做|跳过|去掉|删除|只做|改成|改为|改|移到/g, ""), options)
   const targets = parsed.items.length ? parsed.items : parsed.chief ? [parsed.chief] : []
   const indexes = items.flatMap((item, at) => targets.some((target) => target.targetId === item.targetId && (!target.side || target.side === item.side)) ? [at] : [])
-  if (indexes.length > 1 && !/各|全部|整套|整单|都/.test(text)) issues.push("同名项目不止一项，请说第几项，或明确说全部")
+  if (ambiguousMatches(text, items, indexes)) issues.push("同名项目不止一项，请说第几项，或明确说全部")
   return indexes
 }
 
@@ -91,23 +105,47 @@ export function buildOrderDraft(text, context = {}) {
       changes.push(`未完成项交给 ${person.name}`)
       continue
     }
+    // 同一句里点名两个执行者：分不清谁做哪一项，宁可阻断也不用最后一个人静默派工。
+    if (new Set(staffMatches.map((candidate) => candidate.id)).size > 1) {
+      issues.push("同一句里出现多个执行者，请用逗号分开或用第几项说明")
+      continue
+    }
     const removing = /不做|不要做|别做|跳过|去掉|删除/.test(clause)
     const editing = /改成|改为|改到|移到|调整|不对/.test(clause)
     const indexed = ordinal.test(clause) || /最后一(?:项|步|个)/.test(clause)
-    // 纯改派：目标在单上就改派现有项；目标不在单上时阻断，绝不猜成新增。
-    if (isPureReassign(clause, person) && !removing && !editing && !indexed) {
-      const indexes = selectedIndexes(clause, items, options, issues)
-      if (indexes.length) {
-        for (const at of indexes) {
-          items[at].assigneeId = person.id
-          items[at].provenance = "本次口述改动"
+    // 纯改派：整句只能是「目标短语 + 派给/交给/给 + 人名」。
+    // 有人名但句子还夹带手法/剂量/别的词时，这里返回 null，交给下面的正常解析去识别或阻断。
+    let reassign = null
+    if (!removing && !editing && !indexed) {
+      // 以句尾实际出现的人名为准，避免同名前缀的人名把句子判给另一个人。
+      for (const candidate of staffMatches) {
+        reassign = parsePureReassign(clause, candidate, options)
+        if (reassign) {
+          reassign.person = candidate
+          break
         }
-        changes.push(indexes.length === 1
-          ? `改派 ${targetTitle(items[indexes[0]].targetId, items[indexes[0]].side)} 给 ${person.name}`
-          : `改派 ${indexes.length} 项给 ${person.name}`)
+      }
+    }
+    if (reassign) {
+      const assignee = reassign.person
+      const indexes = items.flatMap((item, at) =>
+        reassign.parsed.items.some((target) => target.targetId === item.targetId && (!target.side || target.side === item.side)) ? [at] : [],
+      )
+      if (ambiguousMatches(reassign.targetText, items, indexes)) {
+        issues.push("同名项目不止一项，请说第几项，或带上左右")
         continue
       }
-      issues.push(`单上没有这一项，没法改派：${clause}。要新增请在预览清单里核对，或进病人页加项`)
+      if (!indexes.length) {
+        issues.push(`单上没有这一项，没法改派：${clause}。要新增请在预览清单里核对，或进病人页加项`)
+        continue
+      }
+      for (const at of indexes) {
+        items[at].assigneeId = assignee.id
+        items[at].provenance = "本次口述改动"
+      }
+      changes.push(indexes.length === 1
+        ? `改派 ${targetTitle(items[indexes[0]].targetId, items[indexes[0]].side)} 给 ${assignee.name}`
+        : `改派 ${indexes.length} 项给 ${assignee.name}`)
       continue
     }
     if (removing || editing || indexed) {

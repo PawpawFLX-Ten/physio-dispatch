@@ -3,10 +3,16 @@ import { TODAY_LIMITS, TODAY_NOTE_MAX } from "@shared/today-marks.js"
 
 const PAIN_VALUES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
-export function TodayMarkEditor({ mark, pending, onSave }) {
+export function TodayMarkEditor({ mark, target, pending, onSave }) {
   const [pain, setPain] = useState(mark?.pain ?? null)
   const [limits, setLimits] = useState(() => (Array.isArray(mark?.limits) ? [...mark.limits] : []))
   const [note, setNote] = useState(mark?.note || "")
+  // 这条标记属于哪个目标：由父层显式传入（新建第一条时 mark 还是 null）。
+  const identity = target || (mark ? { targetId: mark.targetId, side: mark.side ?? null } : null)
+  // 打开编辑器时的基线：另一台手机同时改了这条，保存前会被服务端拦下并提示载入最新。
+  const [baseline, setBaseline] = useState(() => (mark && identity
+    ? { ...identity, pain: mark.pain, limits: [...(mark.limits || [])], note: mark.note || "" }
+    : null))
 
   function toggle(label) {
     setLimits((current) => (
@@ -79,7 +85,11 @@ export function TodayMarkEditor({ mark, pending, onSave }) {
         type="button"
         className="primary"
         disabled={pending}
-        onClick={() => onSave({ pain, limits, note })}
+        onClick={async () => {
+          const ok = await onSave({ pain, limits, note, expectedMark: baseline })
+          // 保存成功才更新基线：之后别人再改，下一次保存仍能被冲突校验发现。
+          if (ok) setBaseline(identity ? { ...identity, pain, limits: [...limits], note } : null)
+        }}
       >
         保存
       </button>

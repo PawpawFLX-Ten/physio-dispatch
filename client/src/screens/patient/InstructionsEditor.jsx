@@ -1,26 +1,31 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { instructionFields } from "@shared/workflow.js"
 
-// 操作说明草稿由父层按项目保管：误关项目卡不丢，重开继续；
-// 别人同时改了说明时，自己的未保存文字仍在（baseline 显示最新版，保存前有冲突提示）。
+// 操作说明草稿由父层按项目保管：误关项目卡不丢，重开继续。
+// 草稿同时保存「打开时的基线」：别人中途改了说明，重开也还能提示冲突，不会静默覆盖。
 export function InstructionsEditor({ item, pending, onSave, draft, onDraftChange }) {
-  const [values, setValues] = useState(() => ({ ...instructionFields(item), ...(draft || {}) }))
-  const [baseline, setBaseline] = useState(() => instructionFields(item))
+  const [values, setValues] = useState(() => ({ ...instructionFields(item), ...(draft?.values || {}) }))
+  const [baseline, setBaseline] = useState(() => draft?.base || instructionFields(item))
   const [saved, setSaved] = useState(false)
+  // 保存请求期间继续输入时，成功后不能把后来打的字当成已保存清掉草稿。
+  const valuesRef = useRef(values)
+  valuesRef.current = values
   function changeValues(next) {
     setSaved(false)
     setValues(next)
-    onDraftChange?.(next)
+    onDraftChange?.({ values: next, base: baseline })
   }
   return (
     <form className="instruction-editor" onSubmit={async (event) => {
       event.preventDefault()
-      const ok = Boolean(await onSave({ ...values, expectedInstructions: baseline }))
+      const submitted = { ...values }
+      const ok = Boolean(await onSave({ ...submitted, expectedInstructions: baseline }))
       setSaved(ok)
-      if (ok) {
-        setBaseline({ ...values })
-        onDraftChange?.(null)
-      }
+      if (!ok) return
+      setBaseline(submitted)
+      // 保存期间又改了：保留新草稿（基线换成刚保存的版本），不清空。
+      if (JSON.stringify(valuesRef.current) === JSON.stringify(submitted)) onDraftChange?.(null)
+      else onDraftChange?.({ values: valuesRef.current, base: submitted })
     }}>
       <h3>给执行者的操作说明</h3>
       <p className="muted">由主治填写，存为模板后整套继承。程序不会自动生成临床操作。</p>
@@ -28,7 +33,7 @@ export function InstructionsEditor({ item, pending, onSave, draft, onDraftChange
         <div className="error"><p>其他人更新了说明；你的未保存文字仍在，直接保存不会覆盖对方。</p><button type="button" className="secondary" onClick={() => {
           if (!window.confirm("载入最新说明会替换本框未保存的文字，继续？")) return
           const latest = instructionFields(item)
-          setValues(latest); setBaseline(latest); setSaved(false)
+          setValues(latest); setBaseline(latest); setSaved(false); onDraftChange?.(null)
         }}>载入最新说明</button></div>
       ) : null}
           {[

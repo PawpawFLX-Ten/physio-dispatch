@@ -672,6 +672,13 @@
   font-weight: 700;
 }
 
+/* 行内完成前的「今天：疼 5 · 僵」：单人房间和手机行也能看到当天提醒。 */
+.today-today-line {
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 700;
+}
+
 /* 非阻塞「也记回病症」：一次返回不带存档问题，回来后被动给一次选择。 */
 .today-remember {
   margin: 0 0 6px;
@@ -1045,7 +1052,7 @@
 .execution-card.today-my-wrap {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 300px);
+  max-height: calc(100dvh - 240px);
   padding: 12px 16px;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -1053,14 +1060,20 @@
   background: var(--card);
 }
 .public-demo-banner + .screen .execution-card.today-my-wrap {
-  max-height: calc(100dvh - 360px);
+  max-height: calc(100dvh - 300px);
 }
 .execution-card.is-current { border: 2px solid var(--accent); }
 .execution-card .execution-head,
 .execution-card .execution-body,
 .execution-card .execution-foot { min-width: 0; }
-.execution-card .execution-head,
-.execution-card .execution-foot { flex: none; }
+.execution-card .execution-head { flex: none; }
+/* 短屏/键盘弹出时底部会变高：让卡底自己滚动，异常反馈按钮不会被裁掉。 */
+.execution-card .execution-foot {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .execution-card .execution-body {
   min-height: 0;
   overflow-x: hidden;

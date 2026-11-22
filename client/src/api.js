@@ -34,19 +34,37 @@ const EXPORT_TIMEOUT_MS = 60_000
 const IMPORT_TIMEOUT_MS = 120_000
 
 // 计时器要一直看护到响应体读完：只等响应头的话，体读到一半停住按钮会永久等待。
-async function readJsonBody(response) {
-  let text
+async function readText(response) {
   try {
-    text = await response.text()
+    return await response.text()
   } catch {
     throw new Error("网络中断，数据没传完")
   }
+}
+
+function parseJsonText(text, fallback) {
   try {
-    return JSON.parse(text)
+    const data = JSON.parse(text)
+    return data && typeof data === "object" ? data : fallback
   } catch {
-    // HTTP 200 但内容损坏不是成功：返回空对象会让按钮假报“已保存”。
-    throw new Error("服务器返回的数据不完整，请重试")
+    return fallback
   }
+}
+
+// 错误响应不一定是 JSON（反向代理、Access 登录页、网关 502 都可能是 HTML/纯文本）。
+// 先读文本再判断：401 必须先走登录恢复，不能被“解析失败”挡在前面。
+async function throwResponseError(response, fallbackMessage = "未能保存") {
+  const text = await readText(response)
+  const data = parseJsonText(text, null)
+  handleAuthLoss(response.status)
+  const fallback = response.status === 401
+    ? "请重新登录"
+    : response.status === 413
+      ? "发过去的内容太大"
+      : fallbackMessage
+  const error = new Error(data?.error || fallback)
+  error.status = response.status
+  throw error
 }
 
 async function request(path, { method = "GET", body, timeout = REQUEST_TIMEOUT_MS } = {}) {
@@ -65,13 +83,11 @@ async function request(path, { method = "GET", body, timeout = REQUEST_TIMEOUT_M
       if (err?.name === "AbortError") throw new Error("网络太慢或已断开，稍后再试")
       throw new Error("网络不通，稍后再试")
     }
-    const data = await readJsonBody(response)
-    if (!response.ok) {
-      handleAuthLoss(response.status)
-      const error = new Error(data?.error || "未能保存")
-      error.status = response.status
-      throw error
-    }
+    if (!response.ok) await throwResponseError(response)
+    const text = await readText(response)
+    const data = parseJsonText(text, null)
+    // HTTP 200 但内容损坏不是成功：返回空对象会让按钮假报“已保存”。
+    if (!data) throw new Error("服务器返回的数据不完整，请重试")
     return data
   } finally {
     clearTimeout(timer)
@@ -208,13 +224,10 @@ export const api = {
         if (err?.name === "AbortError") throw new Error("导出超时，请重试")
         throw new Error("网络不通，稍后再试")
       }
-      const data = await readJsonBody(response)
-      if (!response.ok) {
-        handleAuthLoss(response.status)
-        const error = new Error(data?.error || "导不出")
-        error.status = response.status
-        throw error
-      }
+      if (!response.ok) await throwResponseError(response, "导不出")
+      const text = await readText(response)
+      const data = parseJsonText(text, null)
+      if (!data) throw new Error("导出的数据不完整，请重试")
       return data
     } finally {
       clearTimeout(timer)

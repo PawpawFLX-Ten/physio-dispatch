@@ -127,8 +127,9 @@ export const templateMethods = {
     let result
     if (mode === "today") {
       // 今日复用只追加到当前病症，不把每次套方案都写成一个新诊断。
+      // 已有主诉时绝不拿模板主诉覆盖；只有还没定要治的地方才用模板的。
       result = this.quickAdd({ deviceId, entryId, expectedVersion,
-        chief: { targetId: condition.chiefSiteId, side: condition.chiefSide },
+        ...(entry.chiefSiteId ? {} : { chief: { targetId: condition.chiefSiteId, side: condition.chiefSide } }),
         items: condition.items.map((item) => {
           const input = { ...item }
           if (input.technique !== "equipment") {

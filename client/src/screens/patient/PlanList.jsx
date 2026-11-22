@@ -2,10 +2,10 @@
 import { useEffect, useRef, useState } from "react"
 import { targetTitle } from "@shared/catalog.js"
 import { highlightTargets } from "@shared/body-marks.js"
-import { findTodayMark, todayListTag } from "@shared/today-marks.js"
+import { findItemTodayMark, todayListTag } from "@shared/today-marks.js"
 import { isEquipmentInUse, isEquipmentItem, itemLine, linkedTargetTitles, originElement, removePast, sameIds, stepsFrom } from "./helpers.js"
 
-export function TreatmentRow({ item, index, current, solo, todayTag, inspecting, dragging, offsetY, swipeX, onToggle, onAssign, onInspect, onRowPointerDown, onHandlePointerDown }) {
+export function TreatmentRow({ item, index, current, solo, todayTag, todayNote = "", inspecting, dragging, offsetY, swipeX, onToggle, onAssign, onInspect, onRowPointerDown, onHandlePointerDown }) {
   const transform = dragging
     ? `translate3d(0, ${offsetY}px, 0)`
     : swipeX
@@ -13,6 +13,8 @@ export function TreatmentRow({ item, index, current, solo, todayTag, inspecting,
       : undefined
   const equipment = isEquipmentItem(item)
   const inUse = isEquipmentInUse(item)
+  // 设备没开始就不可直接完成：服务端会拒绝，按钮别给这个假动作。
+  const needsStart = equipment && !item.done && !inUse
   const rowClass = ["patient-row", item.done ? "is-done" : "", current ? "is-current" : "", dragging ? "is-dragging" : "", inUse ? "is-in-use" : ""]
     .filter(Boolean)
     .join(" ")
@@ -43,6 +45,7 @@ export function TreatmentRow({ item, index, current, solo, todayTag, inspecting,
             </p>
           ) : null}
           <p className={equipment ? "patient-meta is-equipment" : "patient-meta"}>{cardDetail}</p>
+          {todayNote ? <p className="patient-row-today">{`今天：${todayNote}`}</p> : null}
           {!item.done && item.canExecute === false ? <p className="patient-meta error">{item.reason}</p> : null}
           {canInspect ? (
             <button
@@ -77,11 +80,12 @@ export function TreatmentRow({ item, index, current, solo, todayTag, inspecting,
           className={item.done ? "patient-done is-done" : "patient-done"}
           data-stop=""
           aria-pressed={item.done}
-          disabled={!item.done && item.canExecute === false}
+          title={needsStart ? "设备要先开始使用" : undefined}
+          disabled={!item.done && (item.canExecute === false || needsStart)}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={onToggle}
         >
-          {item.done ? "已完成" : "完成"}
+          {item.done ? "已完成" : needsStart ? "先开始" : "完成"}
         </button>
         <button
           type="button"
@@ -303,7 +307,8 @@ export function PlanList({ items, currentIndex, solo, todayMarks, inspectId, onT
           index={index}
           current={index === currentIndex && !item.done}
           solo={solo}
-          todayTag={todayListTag(findTodayMark(todayMarks, item.targetId, item.side))}
+          todayTag={todayListTag(findItemTodayMark(todayMarks, item))}
+          todayNote={findItemTodayMark(todayMarks, item)?.note || ""}
           inspecting={inspectId === item.id}
           dragging={draggingId === item.id}
           offsetY={draggingId === item.id ? dragY : 0}

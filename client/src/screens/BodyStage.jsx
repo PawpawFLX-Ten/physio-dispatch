@@ -142,17 +142,20 @@ function megabytes(bytes) {
   return (bytes / 1048576).toFixed(1)
 }
 
-function painLabelKeys(markers, state, painMap) {
+function painLabelKeys(markers, state, painMap, painKeys) {
   const ranked = []
   for (const entry of markers) {
+    const key = markKey(entry.id, entry.side)
     const order = ordersFor(entry.id, entry.side, state)
     let rank = null
     for (const n of order) {
+      // 只认「疼痛标记真正属于这个目标」的序号；关联肌肉共享的序号不算。
+      if (painKeys?.[n] !== key) continue
       if (painForOrder(painMap, n) == null) continue
       rank = rank == null ? n : Math.min(rank, n)
     }
     if (rank == null) continue
-    ranked.push({ key: markKey(entry.id, entry.side), rank })
+    ranked.push({ key, rank })
   }
   ranked.sort((a, b) => a.rank - b.rank || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
   const keys = new Set()
@@ -163,12 +166,12 @@ function painLabelKeys(markers, state, painMap) {
   return keys
 }
 
-function paintOrderLabel(label, order, role, painMap, allowPain) {
+function paintOrderLabel(label, order, role, painMap, allowPain, painKeys, markerKey) {
   const nodes = []
   let anyPain = false
   order.forEach((n, index) => {
     if (index) nodes.push(document.createTextNode(" "))
-    const pain = allowPain ? painForOrder(painMap, n) : null
+    const pain = allowPain && painKeys?.[n] === markerKey ? painForOrder(painMap, n) : null
     if (pain == null) {
       nodes.push(document.createTextNode(String(n)))
     } else {
@@ -185,9 +188,9 @@ function paintOrderLabel(label, order, role, painMap, allowPain) {
     .join(" ")
 }
 
-export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, highlightTargets = null, reselecting, onSelect }) {
+export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder = null, highlightTargets = null, reselecting, onSelect }) {
   const viewRef = useRef(null)
-  const propsRef = useRef({ chiefSiteId, chiefSide, items, painByOrder, highlightTargets, onSelect })
+  const propsRef = useRef({ chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, onSelect })
   const paintRef = useRef(() => {})
   const yawRef = useRef(null)
   const zoomRef = useRef(null)
@@ -197,7 +200,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, highligh
   // 加载失败后整段初始化重来一遍的计数器（挂进大 effect 的依赖）。
   const [attempt, setAttempt] = useState(0)
 
-  propsRef.current = { chiefSiteId, chiefSide, items, painByOrder, highlightTargets, onSelect }
+  propsRef.current = { chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, onSelect }
 
   useEffect(() => {
     const view = viewRef.current
@@ -556,7 +559,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, highligh
         const focusKeys = highlightMarkKeys(current.highlightTargets)
         const focusing = focusKeys.size > 0
         // 查看时不叠疼痛数字，退出后照旧。不另画一套带序号的肌肉标签。
-        const painKeys = focusing ? null : painLabelKeys(markers, state, current.painByOrder)
+        const painKeys = focusing ? null : painLabelKeys(markers, state, current.painByOrder, current.painKeyByOrder)
         for (const entry of markers) {
           const role = resolvePaintRole(entry.id, entry.side, state)
           entry.material.color.setHex(hexForRole(role, entry.base))
@@ -571,6 +574,8 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, highligh
               role,
               focusing ? null : current.painByOrder,
               Boolean(painKeys?.has(markKey(entry.id, entry.side))),
+              current.painKeyByOrder,
+              markKey(entry.id, entry.side),
             )
           }
         }
@@ -932,7 +937,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, highligh
 
   useEffect(() => {
     paintRef.current()
-  }, [chiefSiteId, chiefSide, items, painByOrder, highlightTargets])
+  }, [chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets])
 
   return (
     <section className={phase === "failed" ? "body-stage is-failed" : "body-stage"}>

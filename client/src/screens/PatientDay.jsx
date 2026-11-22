@@ -14,9 +14,9 @@ import {
   techniqueLabel,
 } from "@shared/catalog.js"
 import { highlightTargets, itemsOnSpot } from "@shared/body-marks.js"
-import { findTodayMark, painByOrder, parseTodayMark } from "@shared/today-marks.js"
-import { instructionFields } from "@shared/workflow.js"
+import { findTodayMark, painByOrder, painOrderKeys, parseTodayMark } from "@shared/today-marks.js"
 import { useBackLayer } from "../back-layer.js"
+import { ErrorBoundary } from "../ErrorBoundary.jsx"
 // 人体舞台单独成包：Three.js 和模型加载逻辑只在真正展开人体时下载；
 // 收起人体、只用清单/搜索的患者完全不花这份流量。
 const BodyStage = lazy(() =>
@@ -47,7 +47,7 @@ import "./patient.css"
 const NO_MODEL_PAIN = {}
 const NO_FOCUS = []
 
-export function PatientDay({ entryId, initial, pulse, live = true, onBack, authMode = "", focusItemId = null }) {
+export function PatientDay({ entryId, initial, pulse, live = true, onBack, authMode = "", focusItemId = null, onUndoable }) {
   const [entry, setEntry] = useState(null)
   const [staff, setStaff] = useState([])
   const [patients, setPatients] = useState([])
@@ -91,6 +91,8 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   const [renameText, setRenameText] = useState("")
   const [manageOpen, setManageOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  // 人体不可用（或还没项目）时，也能从主诉旁直接记今天的疼痛与限制。
+  const [markOpen, setMarkOpen] = useState(false)
   const [bodyGroup, setBodyGroup] = useState(null)
   // 查看参与肌肉：正在看的那一项 id，没有则 null。不是弹层。
   const [inspect, setInspect] = useState(null)
@@ -122,12 +124,21 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   const equipmentDraftsRef = useRef(new Map())
   const queueDepthRef = useRef(0)
   const staleRef = useRef(false)
+  // 同步失败后的自动重试计时器（和提示语「稍后自动重试」对应）。
+  const syncRetryRef = useRef(null)
   const entryVersionRef = useRef(0)
+  // 病人页自己的响应乱序守卫：与 App 同一套 revision/instanceId。
+  const snapMetaRef = useRef({ instanceId: "", revision: 0 })
   const onSelectRef = useRef(() => {})
   const stableSelect = useCallback((targetId, side) => onSelectRef.current(targetId, side), [])
   const publicDemo = authMode === "public-demo"
   const modelPain = useMemo(
     () => (publicDemo ? NO_MODEL_PAIN : painByOrder(entry?.items, entry?.todayMarks)),
+    [publicDemo, entry],
+  )
+  // 疼痛标签只贴在标记真正所属的目标上：关联肌肉共享序号但不共享疼痛数字。
+  const modelPainKeys = useMemo(
+    () => (publicDemo ? NO_MODEL_PAIN : painOrderKeys(entry?.items, entry?.todayMarks)),
     [publicDemo, entry],
   )
 
@@ -147,7 +158,8 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       historyOpen ||
       renameOpen ||
       manageOpen ||
-      moreOpen,
+      moreOpen ||
+      markOpen,
   )
   useBackLayer(Boolean(entryId), handleBack)
   useBackLayer(anySheet, () => {
@@ -170,6 +182,14 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
 
   const applyResult = useCallback((result) => {
     if (!result) return
+    // 远程刷新可能晚于本机写操作返回：只接受同一服务实例内更新的 revision，旧快照不覆盖新状态。
+    const revision = Number(result.revision)
+    const instanceId = typeof result.instanceId === "string" ? result.instanceId : ""
+    const current = snapMetaRef.current
+    if (instanceId && Number.isFinite(revision)) {
+      if (instanceId === current.instanceId && revision < current.revision) return
+      snapMetaRef.current = { instanceId, revision }
+    }
     if (result.entry) {
       setEntry(result.entry)
       entryVersionRef.current = Number(result.entry.version) || 0
@@ -192,11 +212,13 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      clearTimeout(syncRetryRef.current)
     }
   }, [])
 
   useEffect(() => {
     let gone = false
+    snapMetaRef.current = { instanceId: "", revision: 0 }
     setReselecting(false)
     setAssignOpen(false)
     setItemAssignId(null)
@@ -221,6 +243,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     setPastMidnight(false)
     setRenameOpen(false)
     setManageOpen(false)
+    setMarkOpen(false)
     // 待处理直达：带着问题项 id 进来时直接升起那张项目卡（项还在才升）。
     const focusOn = (loaded) => {
       if (focusItemId && loaded?.entry?.items?.some((row) => row.id === focusItemId)) {
@@ -274,10 +297,39 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
           setNotice(pastMidnightNotice)
           return
         }
-        // 同步失败不能装作没看见：页面可能停在旧清单上，下次推送/回前台自动重试。
+        // 同步失败不能装作没看见：页面可能停在旧清单上，安排一个真正的重试计时器。
         setNotice({ text: `同步失败：${err instanceof Error ? err.message : "网络不通"}，稍后自动重试`, tone: "error" })
+        scheduleSyncRetry()
       })
   }, [pulse])
+
+  // 病人页自己的同步重试：断网时每 5 秒对账一次，恢复后提示自然消失。
+  function scheduleSyncRetry() {
+    clearTimeout(syncRetryRef.current)
+    syncRetryRef.current = setTimeout(() => {
+      if (!mountedRef.current) return
+      if (pendingRef.current || queueDepthRef.current > 0) {
+        scheduleSyncRetry()
+        return
+      }
+      api
+        .entry(entryId)
+        .then((result) => {
+          if (!mountedRef.current) return
+          applyResult(result)
+          setNotice(blankNotice)
+        })
+        .catch((err) => {
+          if (!mountedRef.current) return
+          if (isPastMidnightError(err)) {
+            setPastMidnight(true)
+            setNotice(pastMidnightNotice)
+            return
+          }
+          scheduleSyncRetry()
+        })
+    }, 5000)
+  }
 
   // 撤销条停 10 秒，过了就沉下去：滑错手后有足够时间反应，又不会一直挂着。
   useEffect(() => {
@@ -296,10 +348,13 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         if (mountedRef.current) applyResult(result)
       })
       .catch((err) => {
-        if (isPastMidnightError(err) && mountedRef.current) {
+        if (!mountedRef.current) return
+        if (isPastMidnightError(err)) {
           setPastMidnight(true)
           setNotice(pastMidnightNotice)
+          return
         }
+        scheduleSyncRetry()
       })
   }
 
@@ -368,13 +423,17 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     setNotice(pastMidnightNotice)
   }
 
-  // 草稿与项目最新内容一致（或显式传 null 表示已保存）就删掉，否则保留待重开恢复。
-  function keepInstructionDraft(item, values) {
-    if (!values || JSON.stringify(instructionFields(item)) === JSON.stringify(values)) {
+  // 草稿与基线一致（没有未保存改动）就删掉；有改动才留，连同打开时的基线一起留。
+  function keepInstructionDraft(item, draft) {
+    if (!draft) {
       instructionDraftsRef.current.delete(item.id)
       return
     }
-    instructionDraftsRef.current.set(item.id, values)
+    if (JSON.stringify(draft.values) === JSON.stringify(draft.base)) {
+      instructionDraftsRef.current.delete(item.id)
+      return
+    }
+    instructionDraftsRef.current.set(item.id, draft)
   }
 
   function keepEquipmentDraft(itemId, values) {
@@ -413,6 +472,12 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         // 过了零点别再 leave：提示后返回键直接回今日单。
         if (isPastMidnightError(err)) {
           markPastMidnight()
+          return
+        }
+        // 网络断了：非阻塞离开就是一次返回，不在门口把人卡住。
+        // 服务器端 leave 只是确认/回写，没送达不会丢已完成的项目状态。
+        if (!err?.status) {
+          onBack()
           return
         }
         setNotice({ text: "未能保存", tone: "error" })
@@ -501,6 +566,8 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   }
 
   function closeSheets() {
+    // 取消设备选择（点遮罩、返回键、Escape）也回手工模式：下一次点人体含义不变。
+    if (equipmentTarget) setAddMode("manual")
     setAssignOpen(false)
     setItemAssignId(null)
     setActiveItemId(null)
@@ -516,6 +583,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     setRenameOpen(false)
     setManageOpen(false)
     setMoreOpen(false)
+    setMarkOpen(false)
   }
 
   async function submitCondition(event) {
@@ -595,8 +663,16 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   }
 
   function applyTemplate(templateId) {
-    mutate(() => api.applyTemplateToEntry(entryId, templateId, { side: templateSide || undefined, mode: templateMode, expectedVersion: entryVersionRef.current }), { success: "模板已加入今天" }).then((ok) => {
-      if (ok) setApplyTmplOpen(false)
+    // 服务端的 undoToken 不能丢：病人页里套模板同样可以在 10 分钟内撤销。
+    let undoToken = null
+    mutate(async () => {
+      const result = await api.applyTemplateToEntry(entryId, templateId, { side: templateSide || undefined, mode: templateMode, expectedVersion: entryVersionRef.current })
+      undoToken = result.undoToken || null
+      return result
+    }, { success: "模板已加入今天" }).then((ok) => {
+      if (!ok) return
+      setApplyTmplOpen(false)
+      if (undoToken) onUndoable?.({ text: "已套用模板", entryId, undoToken })
     })
   }
 
@@ -886,6 +962,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     renameOpen ||
     manageOpen ||
     moreOpen ||
+    markOpen ||
     Boolean(activeItem)
   const activeEquipmentType = activeItem
     ? equipmentTypes.find((type) => type.id === activeItem.equipmentTypeId) || null
@@ -899,6 +976,10 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     const parsed = parseTodayMark({ targetId: activeItem.targetId, side: activeItem.side || null })
     return parsed ? { targetId: parsed.targetId, side: parsed.side } : null
   })()
+  // 主诉本身的「今天」：还没有治疗项目、或人体加载失败时也能录入。
+  const chiefMarkTarget = entry.chiefSiteId
+    ? parseTodayMark({ targetId: entry.chiefSiteId, side: entry.chiefSide || null })
+    : null
   // 器械参数设备用 schema 表单，不再显示不适用的组次；手工项仍保留分钟剂量。
   const showActiveDose = !activeEquipment || activeEquipmentType?.doseMode === "setsReps"
   const activeEquipmentEditorKey = activeItem
@@ -977,24 +1058,35 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
               收起人体
             </button>
             {/* 人体包尚未下载时给一块和画布同高的占位，避免清单跳动；清单本身照常可操作。 */}
-            <Suspense
-              fallback={(
+            <ErrorBoundary
+              fallback={({ retry }) => (
                 <div className="patient-stage-fallback" role="status">
-                  <p>正在加载人体…</p>
-                  <p className="muted">清单和搜索可以先用来开单</p>
+                  <p>人体暂时不可用</p>
+                  <p className="muted">清单、搜索和派工照常可用</p>
+                  <button type="button" className="secondary" onClick={retry}>重试（重新载入）</button>
                 </div>
               )}
             >
-              <BodyStage
-                chiefSiteId={entry.chiefSiteId}
-                chiefSide={entry.chiefSide}
-                items={entry.items || []}
-                painByOrder={inspectNames.length ? NO_MODEL_PAIN : modelPain}
-                highlightTargets={inspectFocus}
-                reselecting={reselecting}
-                onSelect={stableSelect}
-              />
-            </Suspense>
+              <Suspense
+                fallback={(
+                  <div className="patient-stage-fallback" role="status">
+                    <p>正在加载人体…</p>
+                    <p className="muted">清单和搜索可以先用来开单</p>
+                  </div>
+                )}
+              >
+                <BodyStage
+                  chiefSiteId={entry.chiefSiteId}
+                  chiefSide={entry.chiefSide}
+                  items={entry.items || []}
+                  painByOrder={inspectNames.length ? NO_MODEL_PAIN : modelPain}
+                  painKeyByOrder={inspectNames.length ? NO_MODEL_PAIN : modelPainKeys}
+                  highlightTargets={inspectFocus}
+                  reselecting={reselecting}
+                  onSelect={stableSelect}
+                />
+              </Suspense>
+            </ErrorBoundary>
           </>
         )}
         {inspectNames.length ? (
@@ -1012,7 +1104,16 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         {!entry.chiefSiteId && !reselecting ? (
           <p className="patient-hint">先点要治的地方，例如膝盖、腰、肩或颈。之后点的才是下手的肌肉或节点。</p>
         ) : null}
-        {entry.chiefSiteId ? <p className="patient-hint">要治 {chiefTitle}</p> : null}
+        {entry.chiefSiteId ? (
+          <p className="patient-hint patient-chief-line">
+            <span>{`要治 ${chiefTitle}`}</span>
+            {chiefMarkTarget && !publicDemo ? (
+              <button type="button" className="today-gear" disabled={pending} onClick={() => setMarkOpen(true)}>
+                记今天
+              </button>
+            ) : null}
+          </p>
+        ) : null}
         <div className="patient-mode-switch" role="group" aria-label="人体点选模式">
           <button
             type="button"
@@ -1337,6 +1438,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
             <TodayMarkEditor
               key={`${bodyGroup.targetId}:${bodyGroup.side || "mid"}`}
               mark={findTodayMark(entry.todayMarks, bodyGroup.targetId, bodyGroup.side)}
+              target={{ targetId: bodyGroup.targetId, side: bodyGroup.side || null }}
               pending={pending}
               onSave={(draft) => mutate(
                 () => withVersion((v) => api.setTodayMark(entryId, {
@@ -1463,6 +1565,22 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
               </button>
             ))}
           </div>
+        </Sheet>
+      ) : null}
+
+      {markOpen && chiefMarkTarget ? (
+        <Sheet title={`${chiefTitle} · 今天`} onClose={() => setMarkOpen(false)}>
+          <Notice notice={notice} />
+          <TodayMarkEditor
+            key={`chief:${entry.chiefSiteId}:${chiefMarkTarget.side || "mid"}`}
+            mark={findTodayMark(entry.todayMarks, entry.chiefSiteId, chiefMarkTarget.side)}
+            target={{ targetId: entry.chiefSiteId, side: chiefMarkTarget.side }}
+            pending={pending}
+            onSave={(draft) => mutate(
+              () => withVersion((v) => api.setTodayMark(entryId, { targetId: entry.chiefSiteId, side: chiefMarkTarget.side, ...draft }, v)),
+              { success: "已记下今天", fail: "未能保存" },
+            )}
+          />
         </Sheet>
       ) : null}
 
@@ -1643,6 +1761,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
               <TodayMarkEditor
                 key={`${activeMarkTarget.targetId}:${activeMarkTarget.side || "mid"}`}
                 mark={findTodayMark(entry.todayMarks, activeMarkTarget.targetId, activeMarkTarget.side)}
+                target={activeMarkTarget}
                 pending={pending}
                 onSave={(draft) => mutate(
                   () => withVersion((v) => api.setTodayMark(entryId, { ...activeMarkTarget, ...draft }, v)),

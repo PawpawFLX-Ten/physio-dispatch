@@ -1,5 +1,5 @@
 // 活动设备项的参数与机台编辑：只改当前设备，不允许在这里换设备/动作模板。
-import { useState } from "react"
+import { useRef, useState } from "react"
 import {
   buildEquipmentParameterDraft,
   equipmentParameterDraftState,
@@ -35,6 +35,9 @@ export function EquipmentEditor({
     ...buildEquipmentParameterDraft(item, type),
     ...(savedDraft || {}),
   }))
+  // 保存请求期间继续改参数时，成功后不能把后改的内容当成已保存清掉。
+  const draftRef = useRef(draft)
+  draftRef.current = draft
   const state = equipmentParameterDraftState(item, type, draft)
   const typeUnits = units
     .filter((unit) => unit?.equipmentTypeId === type?.id)
@@ -56,9 +59,12 @@ export function EquipmentEditor({
 
   function saveParameters() {
     if (pending || state.invalid || !state.changed || !state.values) return
+    const submittedDraft = { ...draftRef.current }
     Promise.resolve(onSaveParameters?.(state.values)).then((ok) => {
       // 保存成功才清草稿；失败时草稿留着，重开接着改。
-      if (ok !== false) onDraftChange?.(null)
+      if (ok === false) return
+      if (JSON.stringify(draftRef.current) === JSON.stringify(submittedDraft)) onDraftChange?.(null)
+      else onDraftChange?.({ ...draftRef.current })
     })
   }
 

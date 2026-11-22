@@ -109,6 +109,18 @@ export function findTodayMark(marks, targetId, side) {
   return marks.find((mark) => mark && todayMarkKey(mark.targetId, mark.side) === key) || null
 }
 
+// 一项的「今天」：主目标优先；只在关联目标上记的疼痛，执行卡和清单也要看得到。
+export function findItemTodayMark(marks, item) {
+  const primary = findTodayMark(marks, item?.targetId, item?.side)
+  if (primary) return primary
+  if (!Array.isArray(item?.linkedTargets)) return null
+  for (const link of item.linkedTargets) {
+    const mark = findTodayMark(marks, link?.targetId, link?.side)
+    if (mark) return mark
+  }
+  return null
+}
+
 // 清单每行至多一个小标签：有数字就只显示「疼 N」，否则只显示一个限制词。
 export function todayListTag(mark) {
   if (!mark) return null
@@ -152,6 +164,21 @@ export function painByOrder(items, marks) {
 export function formatModelOrder(order, pain) {
   const glyph = order >= 1 && order <= CIRCLED.length ? CIRCLED[order - 1] : String(order)
   return `${glyph}·疼${pain}`
+}
+
+// 序号 → 疼痛标记真正所属的目标键。人体上有关联肌肉时，关联部位虽然共享这个序号，
+// 但不能因此显示主目标的疼痛数字（否则会把真正疼的部位挤出标签上限）。
+export function painOrderKeys(items, marks) {
+  const out = {}
+  const list = Array.isArray(items) ? items : []
+  for (let index = 0; index < list.length; index += 1) {
+    const item = list[index]
+    if (!item?.targetId) continue
+    const mark = findTodayMark(marks, item.targetId, item.side)
+    if (!mark || mark.pain == null) continue
+    out[index + 1] = todayMarkKey(item.targetId, item.side)
+  }
+  return out
 }
 
 // 病症项、模板项上如果混进了这些字段，洗掉，避免写进可复用档案。

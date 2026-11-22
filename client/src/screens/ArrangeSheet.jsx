@@ -9,7 +9,7 @@ import "./today.css"
 // 顶部一个框既搜已有患者也输新名字；选中后照上次、接未完、方案、说变化都在同一面板。
 // 直接动作（照旧/接未完）直接完成并给「打开/撤销」；自由口令仍走预览→确认。
 // 组件常驻（hidden 时返回 null）：误关草稿不丢，重开继续。
-export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction }) {
+export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, onReconcile }) {
   const [query, setQuery] = useState("")
   const [selectedId, setSelectedId] = useState(null)
   const [newName, setNewName] = useState(null)
@@ -86,14 +86,53 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction }
       await task()
     } catch (err) {
       setError(err instanceof Error ? err.message : "未能保存")
+      // 网络失败/超时可能已经把请求送达：主动拉一次服务器真实状态，别停在猜测里。
+      if (!err?.status) Promise.resolve(onReconcile?.()).catch(() => {})
     } finally {
       busy.current = false
       setPending(false)
     }
   }
 
-  // 直接动作：照上次的单 / 接昨天未完成。直接完成 + 打开/撤销，不加确认框。
+  // 直接动作：照上次的单 / 接昨天未完成。只有「完全原样复制」才允许一键完成；
+  // 一旦设置了侧别、顺序或输入了口令，就必须走预览或明确提示，绝不静默忽略。
+  const modifiers = Boolean(side) || sequential !== null || Boolean(text.trim()) || Boolean(preview)
+
+  function selectPatient(patient) {
+    setSelectedId(patient.id)
+    setNewName(null)
+    setPreview(null)
+    setText("")
+    setSide("")
+    setSequential(null)
+    setExtraOpen(false)
+    setChecked(patient.conditions.map((condition) => condition.id))
+    setError("")
+  }
+
+  function previewText(value) {
+    if (!selected) return
+    run(async () => {
+      setText(value)
+      setPreview(await api.previewOrder({
+        patientId: selected.id,
+        text: value,
+        side: side || undefined,
+        sequential: sequential ?? undefined,
+      }))
+    })
+  }
+
   function repeatLast(patient) {
+    if (text.trim()) {
+      setError("已经输入了口令：请先预览你写的安排；要一键照旧请先清空口令")
+      return
+    }
+    // 侧别/顺序有设置：带进预览，不再丢掉这些选择直接照旧。
+    if (modifiers) {
+      previewText("照上次")
+      return
+    }
     run(async () => {
       const result = await api.repeatLastDay(patient.id)
       done(result, `已安排${patient.name}（照上次）`)
@@ -101,6 +140,10 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction }
   }
 
   function carryUnfinished(patient) {
+    if (modifiers) {
+      setError("接昨天未完成只按原单接入，不支持整套侧别/顺序或新口令；请先清空这些设置，或用吩咐预览")
+      return
+    }
     run(async () => {
       const result = await api.carryUnfinished(patient.id)
       done(result, `已把${patient.name}昨天未完成接进今天`)
@@ -178,6 +221,9 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction }
   const trimmed = query.trim()
   const noMatch = Boolean(trimmed) && patients.length === 0 && !newName
   const templates = snap.templates || []
+  const unjoined = selected
+    ? selected.conditions.filter((condition) => !(selectedEntry?.conditionIds || []).includes(condition.id))
+    : []
 
   return createPortal(
     <div className="sheet-back" onClick={pending ? undefined : onClose} role="presentation">
@@ -205,7 +251,7 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction }
             />
             <div className="today-command-patients">
               {patients.map((patient) => (
-                <button key={patient.id} type="button" className="row-btn today-command-patient" onClick={() => { setSelectedId(patient.id); setPreview(null); setError("") }}>
+                <button key={patient.id} type="button" className="row-btn today-command-patient" onClick={() => selectPatient(patient)}>
                   <span><strong>{patient.name}</strong><span className="today-command-patient-conditions">{patient.conditions.map((condition) => condition.name).join("、")}</span></span>
                   <span className="today-command-patient-state">{patient.inToday ? "已在今天" : "未加入今天"}</span>
                 </button>
@@ -256,36 +302,55 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction }
               <button type="button" className="secondary" disabled={pending} onClick={switchPatient}>换病人</button>
             </div>
             {selected.note ? <p className="error">{`⚠ ${selected.note}`}</p> : null}
-            {/* 直接动作：明确的照旧/接未完直接完成，配打开+撤销，不加确认框。 */}
+            {/* 老病人按病症加入：所有患者都列出还没加入今天的病症，勾选顺序就是治疗顺序。 */}
+            {selected.conditions.length === 0 ? (
+              <p className="error">这个病人还没有病症</p>
+            ) : unjoined.length ? (
+              <div className="arrange-conditions">
+                <p className="patient-label">{selectedEntry ? "加病症" : "选择今天要做的病症"}</p>
+                {(!selectedEntry || extraOpen) ? (
+                  <div className="check-list">
+                    {unjoined.map((condition) => (
+                      <label key={condition.id} className="check-row">
+                        <input
+                          type="checkbox"
+                          checked={checked.includes(condition.id)}
+                          onChange={() => setChecked((current) => (current.includes(condition.id) ? current.filter((id) => id !== condition.id) : [...current, condition.id]))}
+                        />
+                        <span>{condition.name}</span>
+                      </label>
+                    ))}
+                    <button type="button" className="primary" disabled={pending} onClick={() => joinSelected(selected)}>
+                      {selectedEntry ? "加入这张单" : "加入今天"}
+                    </button>
+                  </div>
+                ) : (
+                  <button type="button" className="secondary" disabled={pending} onClick={() => change(setExtraOpen, true)}>
+                    {`加${unjoined.length}条病症`}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <p className="muted">这位患者的病症都已经在今天这张单上。</p>
+            )}
+            {/* 直接动作只在完全原样复制时出现；有侧别/顺序/口令时转预览或明确提示。 */}
             <div className="command-shortcuts">
               {!selectedEntry && selected.prevDay ? (
-                <button type="button" className="primary" disabled={pending} onClick={() => repeatLast(selected)}>{`照上次的单（${selected.prevDay.slice(5).replace("-", "月")}日）`}</button>
+                <button type="button" className={modifiers ? "secondary" : "primary"} disabled={pending} onClick={() => repeatLast(selected)}>
+                  {modifiers ? "照上次（按当前设置预览）" : `照上次的单（${selected.prevDay.slice(5).replace("-", "月")}日）`}
+                </button>
               ) : null}
               {!selectedEntry && selected.hasUnfinishedPrev && selected.prevDay ? (
-                <button type="button" className="secondary" disabled={pending} onClick={() => carryUnfinished(selected)}>{`接昨天未完成（${selected.prevDay.slice(5).replace("-", "月")}日）`}</button>
-              ) : null}
-              {selectedEntry ? (
-                <button type="button" className="secondary" disabled={pending} onClick={() => change(setExtraOpen, !extraOpen)}>
-                  {extraOpen ? "收起病症勾选" : "加病症"}
+                <button type="button" className="secondary" disabled={pending || modifiers} onClick={() => carryUnfinished(selected)}>
+                  {`接昨天未完成（${selected.prevDay.slice(5).replace("-", "月")}日）`}
                 </button>
               ) : null}
             </div>
-            {extraOpen ? (
-              <div className="check-list">
-                {selected.conditions
-                  .filter((condition) => !(selectedEntry?.conditionIds || []).includes(condition.id))
-                  .map((condition) => (
-                    <label key={condition.id} className="check-row">
-                      <input
-                        type="checkbox"
-                        checked={checked.includes(condition.id)}
-                        onChange={() => setChecked((current) => (current.includes(condition.id) ? current.filter((id) => id !== condition.id) : [...current, condition.id]))}
-                      />
-                      <span>{condition.name}</span>
-                    </label>
-                  ))}
-                <button type="button" className="primary" disabled={pending} onClick={() => joinSelected(selected)}>加入今天</button>
-              </div>
+            {modifiers && !text.trim() ? (
+              <p className="muted">已设置侧别或顺序：照上次会带这些设置进入预览，确认后才派发。</p>
+            ) : null}
+            {modifiers && text.trim() ? (
+              <p className="muted">已输入口令：直接预览你写的安排即可；要一键照旧请先清空口令。</p>
             ) : null}
             <p className="patient-label">说变化（口令）</p>
             <div className="command-shortcuts">

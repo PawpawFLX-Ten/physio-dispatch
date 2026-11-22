@@ -301,9 +301,21 @@ export const entryMethods = {
       if (!entry) fail(409, "这张单已不在今天，不能自动撤销")
       if (entryVersion(entry) !== op.expectedVersion) fail(409, "别人刚改过这张单，不能自动撤销，请核对后再处理")
       if (entry.items.some((item) => item.startedAt)) fail(409, "设备仍在使用，请先结束使用再撤销")
-      for (const key of ["items", "chiefSiteId", "chiefSide", "sequential", "lastCommandToken", "conditionIds", "focusConditionId"]) {
+      // 整单快照恢复：除了治疗内容，主治、本轮是否答过、床位都要回到派发前。
+      for (const key of [
+        "items", "chiefSiteId", "chiefSide", "sequential", "conditionIds",
+        "focusConditionId", "supervisorId", "divergedAcked", "bedLabel",
+      ]) {
         if (Object.prototype.hasOwnProperty.call(op.snapshot, key)) entry[key] = structuredClone(op.snapshot[key])
       }
+      // 今日标记跟着快照走：快照里没有就整个字段拿掉，保持「有标记才有字段」的规范形。
+      if (Object.prototype.hasOwnProperty.call(op.snapshot, "todayMarks")) {
+        entry.todayMarks = structuredClone(op.snapshot.todayMarks)
+      } else {
+        delete entry.todayMarks
+      }
+      // 撤销后清掉幂等令牌：重试同一条吩咐必须重新预览，不能被误判成「已经执行」。
+      delete entry.lastCommandToken
       // 套模板时新建的病症：回滚今日单后已无引用，连档案一起收走；被其他天用过则保留。
       if (op.removedConditionId) {
         const patient = this.state.patients.find((row) => row.id === entry.patientId)
@@ -314,6 +326,13 @@ export const entryMethods = {
       }
       bumpEntryVersion(entry)
     } else if (op.kind === "reassign") {
+      // 设备已经在接收人手里用起来：撤销移交会把责任派回别人，而机台还锁在接收人身上，
+      // 这种不一致宁可直接拒绝，让人先结束使用。
+      for (const change of op.changes) {
+        const target = day.entries.find((row) => row.id === change.entryId)
+        const item = target?.items.find((row) => row.id === change.itemId)
+        if (item && !item.done && item.startedAt) fail(409, "接收人已经开始了设备，请先结束使用再撤销移交")
+      }
       // 只回滚仍是「移交后状态」的项：别人动过的保持现状，不猜。
       let restored = 0
       for (const change of op.changes) {
@@ -333,8 +352,12 @@ export const entryMethods = {
       fail(400, "未知的撤销类型")
     }
 
-    this.undoOps.delete(deviceId)
+    // 令牌只在保存成功后才消费：磁盘/事务失败时业务回滚，令牌还在，可以重试撤销。
     this.save()
+    this.undoOps.delete(deviceId)
+    if (op.kind === "drop" && !entry) {
+      // 目标状态已达成，没有实际写入；不额外广播。
+    }
     this.audit(deviceId, "撤销操作", { 内容: op.label || op.kind })
     return this.view(deviceId)
   },
@@ -986,6 +1009,22 @@ export const entryMethods = {
         if (!side) fail(400, "请选择左侧或右侧")
       }
       if (side !== (candidate.side || null)) touched = true
+      // 改侧别时把这一项主目标上的「今天」标记迁到新侧：
+      // 原侧标记留着会变成新侧完全看不到的孤儿；新侧已有标记则保留新侧、丢掉旧的。
+      if (side && side !== (item.side || null)) {
+        const marks = sanitizeTodayMarks(entry.todayMarks, this.authMode)
+        const fromKey = todayMarkKey(candidate.targetId, item.side)
+        const toKey = todayMarkKey(candidate.targetId, side)
+        const moving = marks.find((mark) => todayMarkKey(mark.targetId, mark.side) === fromKey)
+        if (moving) {
+          const occupied = marks.some((mark) => todayMarkKey(mark.targetId, mark.side) === toKey)
+          const next = occupied
+            ? marks.filter((mark) => mark !== moving)
+            : marks.map((mark) => (mark === moving ? { ...mark, side } : mark))
+          if (next.length) entry.todayMarks = next
+          else delete entry.todayMarks
+        }
+      }
       candidate.side = side
     }
 
@@ -1058,7 +1097,7 @@ export const entryMethods = {
   },
 
   // 只写在今天这一单上，按目标加侧别。不回写病症，也不把病症标成改过手法。
-  setTodayMark({ deviceId, entryId, targetId, side, pain, limits, note, expectedVersion }) {
+  setTodayMark({ deviceId, entryId, targetId, side, pain, limits, note, expectedVersion, expectedMark }) {
     this.requireStaff(deviceId)
     const entry = this.entryById(entryId)
     if (this.authMode === "public-demo") return this.entryView(deviceId, entry.id)
@@ -1067,6 +1106,21 @@ export const entryMethods = {
     if (!parsed) fail(400, "这个位置不能记今天的情况")
     const marks = sanitizeTodayMarks(entry.todayMarks, this.authMode)
     const key = todayMarkKey(parsed.targetId, parsed.side)
+    const current = marks.find((mark) => todayMarkKey(mark.targetId, mark.side) === key) || null
+    // 两台手机同时编辑同一条：旧编辑器保存前先比字段，避免把别人刚写的疼痛/一句话盖掉。
+    if (expectedMark !== undefined) {
+      const expectedParsed = expectedMark == null ? null : parseTodayMark(expectedMark)
+      const expected = expectedParsed && !expectedParsed.empty
+        ? { pain: expectedParsed.pain, limits: expectedParsed.limits, note: expectedParsed.note }
+        : null
+      const same = expected == null
+        ? current == null
+        : Boolean(current) &&
+          current.pain === expected.pain &&
+          current.note === expected.note &&
+          JSON.stringify(current.limits) === JSON.stringify(expected.limits)
+      if (!same) fail(409, "今天的记录已被别人更新，请载入最新再保存")
+    }
     const next = marks.filter((mark) => todayMarkKey(mark.targetId, mark.side) !== key)
     if (!parsed.empty) {
       next.push({

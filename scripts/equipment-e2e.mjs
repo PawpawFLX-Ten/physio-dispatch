@@ -451,6 +451,54 @@ try {
   await waitGone(page, "任务提醒")
   console.log("12 PWA 角标与本机通知入口：通过")
 
+  // 主路径回归：未加入今天的老患者，要能直接按档案里的病症加入。
+  const joinPatient = await post("/api/patients", { name: "病症加入阿姨", conditionName: "左膝痛" })
+  await post(`/api/entries/${joinPatient.entry.id}/drop`, {})
+  await page.reload({ waitUntil: "load" })
+  await waitText(page, ["今日单", "安排"])
+  await clickButton(page, "安排")
+  await waitText(page, ["搜病人或输新名字"])
+  await page.getByRole("searchbox", { name: "搜病人或输入新病人姓名" }).fill("病症加入阿姨")
+  await page.locator(".today-command-patient").filter({ hasText: "病症加入阿姨" }).click()
+  await waitText(page, ["选择今天要做的病症", "左膝痛", "加入今天"])
+  await page.getByRole("button", { name: "加入今天", exact: true }).click()
+  await waitText(page, ["已把1条病症加进病症加入阿姨的今天"])
+  const joined = JSON.parse(fs.readFileSync(path.join(dataDir, "clinic.json"), "utf8"))
+  if (!Object.values(joined.days).flatMap((day) => day.entries).some((entry) => entry.patientId === joinPatient.entry.patientId)) {
+    throw new Error("老患者按病症加入没有落库")
+  }
+  console.log("13 未加入今天的老患者可按病症加入：通过")
+
+  // 撤销闭环：吩咐直接完成后可撤销；进病人页再返回，撤销入口仍在。
+  const undoPatient = await post("/api/patients", { name: "撤销阿姨", conditionName: "左膝" })
+  await post(`/api/entries/${undoPatient.entry.id}/drop`, {})
+  await page.reload({ waitUntil: "load" })
+  await waitText(page, ["今日单", "安排"])
+  await clickButton(page, "安排")
+  await page.getByRole("searchbox", { name: "搜病人或输入新病人姓名" }).fill("撤销阿姨")
+  await page.locator(".today-command-patient").filter({ hasText: "撤销阿姨" }).click()
+  await page.getByRole("textbox", { name: "输入吩咐" }).fill("左膝，股四头肌按摩8分钟")
+  await clickButton(page, "预览安排")
+  await waitText(page, ["确认派发"])
+  await clickButton(page, "确认派发")
+  await waitText(page, ["已加入今日并吩咐 1 项"])
+  const undoBar = page.locator(".today-last-action")
+  await undoBar.getByRole("button", { name: "打开", exact: true }).click()
+  await waitText(page, ["撤销阿姨", "股四头肌"])
+  await clickButton(page, "返回")
+  await waitText(page, ["今日单"])
+  await page.locator(".today-last-action").getByRole("button", { name: "撤销", exact: true }).click()
+  for (let i = 0; i < 40; i += 1) {
+    const current = JSON.parse(fs.readFileSync(path.join(dataDir, "clinic.json"), "utf8"))
+    const hasEntry = Object.values(current.days).flatMap((day) => day.entries)
+      .some((entry) => entry.patientId === undoPatient.entry.patientId)
+    if (!hasEntry) break
+    await sleep(100)
+    if (i === 39) throw new Error("撤销后今日单仍留着刚落库的条目")
+  }
+  await page.locator(".today-last-action").waitFor({ state: "detached" })
+  console.log("14 撤销可点、跨病人页保留、能移除刚落库的整单：通过")
+
   if (pageErrors.length) throw new Error(`页面异常：${pageErrors.join(" | ")}`)
   console.log("EQUIPMENT_E2E_OK")
 } finally {

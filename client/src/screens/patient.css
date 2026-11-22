@@ -111,7 +111,8 @@
   position: absolute;
   top: 6px;
   right: 8px;
-  z-index: 3;
+  /* 高于人体失败层（z-index 4）：模型加载失败时也能收起/展开。 */
+  z-index: 6;
   min-height: 44px;
   padding: 0 14px;
   border: 0;
@@ -188,6 +189,15 @@
   margin: 8px 16px 0;
   text-align: center;
   font-size: 18px;
+}
+
+/* 主诉行带「记今天」：人体不可用或还没项目时也能录当天情况。 */
+.patient-chief-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .patient-lower {
@@ -307,6 +317,15 @@
   margin: 2px 0 0;
   color: var(--muted);
   font-size: 15px;
+  line-height: 1.35;
+}
+
+/* 行内完成前也能看到今天的一句话（不只在执行卡里）。 */
+.patient-row-today {
+  margin: 2px 0 0;
+  color: var(--danger);
+  font-size: 14px;
+  font-weight: 700;
   line-height: 1.35;
 }
 
@@ -1423,8 +1442,9 @@
 
 .today-mark-pain {
   display: grid;
-  grid-template-columns: repeat(11, minmax(0, 1fr));
-  gap: 4px;
+  /* 0–10 分两行铺开：手机上每个数字都够大，直选快但不误触。 */
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .today-mark-pain button {

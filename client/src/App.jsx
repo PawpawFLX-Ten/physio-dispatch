@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { api, getDeviceId, noteSession } from "./api.js"
 import { parseChangeEvent } from "@shared/events.js"
 import { openLiveConnection } from "./live-connection.js"
+import { ErrorBoundary } from "./ErrorBoundary.jsx"
 import { Gate } from "./screens/Gate.jsx"
 import { Today } from "./screens/Today.jsx"
 
@@ -19,6 +20,12 @@ export default function App() {
   const [entryFocusId, setEntryFocusId] = useState(null)
   // 非阻塞「也记回病症」：离开病人页时今天的改动没记回档案，回到今日单后给一次被动提示。
   const [rememberHint, setRememberHint] = useState(null)
+  // 批量操作的撤销条提升到 App：点「打开」进病人页、Today 卸载后仍然保留入口。
+  // 期限与服务端一致：10 分钟。
+  const UNDO_WINDOW_MS = 10 * 60_000
+  const [lastAction, setLastAction] = useState(null)
+  const [undoPending, setUndoPending] = useState(false)
+  const [undoError, setUndoError] = useState("")
   const [error, setError] = useState("")
   const [pulse, setPulse] = useState(0)
   // 同步三态：syncing=正在拉别人的改动，updated=已更新（几秒后自收），failed=失败自动重试。
@@ -49,6 +56,20 @@ export default function App() {
   // 同一时刻只允许一个刷新在途：推送连发时合并成一次，期间的新事件结束后再补拉，
   // 旧响应永远没有机会盖掉新数据。
   const refreshGate = useRef({ inflight: null, again: false })
+  // 跨请求乱序守卫：远程刷新可能比本机写操作更晚返回；只接受同一服务实例内更新的 revision。
+  const snapMetaRef = useRef({ instanceId: "", revision: 0 })
+
+  function acceptSnapshot(next) {
+    if (!next || next.stage !== "ready") return next
+    const revision = Number(next.revision)
+    const instanceId = typeof next.instanceId === "string" ? next.instanceId : ""
+    const current = snapMetaRef.current
+    if (instanceId && Number.isFinite(revision) && instanceId === current.instanceId && revision < current.revision) {
+      return null
+    }
+    if (instanceId && Number.isFinite(revision)) snapMetaRef.current = { instanceId, revision }
+    return next
+  }
 
   function refresh() {
     noteSession(snap)
@@ -61,10 +82,12 @@ export default function App() {
       try {
         for (;;) {
           gate.again = false
-          const next = await api.session()
-          noteSession(next)
-          setSnap(next)
-          setError("")
+          const next = acceptSnapshot(await api.session())
+          if (next) {
+            noteSession(next)
+            setSnap(next)
+            setError("")
+          }
           if (!gate.again) return next
         }
       } finally {
@@ -77,11 +100,44 @@ export default function App() {
 
   // 写接口的返回都带全套最新视图：直接喂给状态，省一次「改完再拉一遍」的往返。
   function applySnap(next) {
-    if (next && next.stage === "ready") {
-      noteSession(next)
-      setSnap(next)
+    const accepted = acceptSnapshot(next)
+    if (accepted && accepted.stage === "ready") {
+      noteSession(accepted)
+      setSnap(accepted)
     }
   }
+
+  // 任何入口（安排面板、移交、病人页套模板）登记可撤销动作，由 App 统一展示。
+  function handleUndoable(action) {
+    setUndoError("")
+    setLastAction(action?.undoToken ? action : null)
+  }
+
+  function undoAction() {
+    const action = lastAction
+    if (!action?.undoToken || undoPending) return
+    setUndoPending(true)
+    setUndoError("")
+    Promise.resolve(api.undoToday(action.undoToken))
+      .then((next) => {
+        noteSession(next)
+        setSnap(next)
+        setLastAction(null)
+      })
+      .catch((err) => {
+        // 失败或超时都主动对账一次：不让界面停在「以为撤销了」的旧状态。
+        setUndoError(err instanceof Error ? err.message : "未能撤销")
+        refresh().catch(() => {})
+      })
+      .finally(() => setUndoPending(false))
+  }
+
+  // 撤销条 10 分钟后自动收起，与服务器端撤销期限一致。
+  useEffect(() => {
+    if (!lastAction) return undefined
+    const timer = window.setTimeout(() => setLastAction(null), UNDO_WINDOW_MS)
+    return () => window.clearTimeout(timer)
+  }, [lastAction])
 
   // 首屏 session 成功、页面可交互之后，空闲时预取病人页的懒包：
   // 第一次点病人行不用现场下载，又不和首屏数据抢网络。
@@ -137,13 +193,12 @@ export default function App() {
   }, [snap?.stage, snap?.staff?.length])
 
   // 别的手机一改，服务器推一条过来：停在今日单就刷新列表，开着病人页由病人页自己拉。
-  // 首次连接前刚拉过首屏，不重复拉；真正断线后重连成功才补拉一次。
+  // 每次连接成功（含第一次）都补拉一次：首屏 session 返回后到首连建立前的改动不能漏掉。
   const connected = Boolean(snap)
   const cloud = snap?.hosting === "cloudflare"
   useEffect(() => {
     if (!connected) return undefined
     let debounce
-    let openedOnce = false
     const close = openLiveConnection({ cloud, onMessage: (raw) => {
       // 自己改的数据服务器会带上 origin，应用返回值时已经拿到了最新状态，不用再拉一遍。
       const payload = parseChangeEvent(raw)
@@ -159,11 +214,7 @@ export default function App() {
       clearTimeout(debounce)
       debounce = setTimeout(() => setPulse((n) => n + 1), 400)
     }, onState: setLive, onOpen: () => {
-      if (!openedOnce) {
-        openedOnce = true
-        return
-      }
-      // 真正重连成功当收到一次推送：断线期间别人的改动补上。
+      // 首连与断线重连都补拉：宁可多重一次，也不停在旧数据上。
       setPulse((n) => n + 1)
     }, onAuthLost: () => {
       // 云端口令/Access 会话过期：刷新页面走统一登录恢复，不留在「正在重连」里打转。
@@ -307,33 +358,96 @@ export default function App() {
   }
   if (!snap) return <main className="screen"><p>正在打开治疗室…</p></main>
   if (snap.stage !== "ready") return <>{demoNotice}<Gate snap={snap} onChange={setSnap} /></>
+
+  // 撤销条在今日单和病人页都可见：点「打开」跳病人页后入口不丢。
+  const undoBar = lastAction ? (
+    <div className="today-last-action" role="status">
+      <span>{undoError || lastAction.text}</span>
+      <span className="today-remember-actions">
+        {lastAction.entryId && lastAction.entryId !== entryId ? (
+          <button
+            type="button"
+            className="today-gear"
+            disabled={undoPending}
+            onClick={() => {
+              setEntryInitial(null)
+              setEntryFocusId(null)
+              setEntryId(lastAction.entryId)
+            }}
+          >
+            打开
+          </button>
+        ) : null}
+        {lastAction.undoToken ? (
+          <button type="button" className="today-gear" disabled={undoPending} onClick={undoAction}>
+            {undoPending ? "撤销中…" : "撤销"}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="today-gear"
+          disabled={undoPending}
+          onClick={() => {
+            setLastAction(null)
+            setUndoError("")
+          }}
+        >
+          知道了
+        </button>
+      </span>
+    </div>
+  ) : null
+
   if (entryId) {
     return (
       <>
       {demoNotice}
-      <Suspense fallback={<main className="screen"><p>正在打开病人页…</p></main>}>
-        <PatientDay
-          entryId={entryId}
-          initial={entryInitial}
-          focusItemId={entryFocusId}
-          pulse={pulse}
-          live={live}
-          authMode={snap.authMode}
-          onBack={(result, meta) => {
-            setEntryId(null)
-            setEntryInitial(null)
-            setEntryFocusId(null)
-            if (meta?.remember) setRememberHint(meta.remember)
-            // 返回路径上的 leave/drop 返回值就是最新视图；拿不到（如过了零点）再拉一次。
-            if (result && result.stage === "ready") setSnap(result)
-            else refresh().catch((err) => setError(err.message))
-          }}
-        />
-      </Suspense>
+      {undoBar}
+      <ErrorBoundary
+        key={entryId}
+        fallback={({ retry }) => (
+          <main className="screen">
+            <p className="error">病人页没加载成功，可能是网络中断或版本更新。</p>
+            <button type="button" className="primary screen-retry" onClick={retry}>重新载入</button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setEntryId(null)
+                setEntryInitial(null)
+                setEntryFocusId(null)
+              }}
+            >
+              回今日单
+            </button>
+          </main>
+        )}
+      >
+        <Suspense fallback={<main className="screen"><p>正在打开病人页…</p></main>}>
+          <PatientDay
+            entryId={entryId}
+            initial={entryInitial}
+            focusItemId={entryFocusId}
+            pulse={pulse}
+            live={live}
+            authMode={snap.authMode}
+            onUndoable={handleUndoable}
+            onBack={(result, meta) => {
+              setEntryId(null)
+              setEntryInitial(null)
+              setEntryFocusId(null)
+              if (meta?.remember) setRememberHint(meta.remember)
+              // 返回路径上的 leave/drop 返回值就是最新视图；拿不到（如过了零点）再拉一次。
+              if (result && result.stage === "ready") setSnap(result)
+              else refresh().catch((err) => setError(err.message))
+            }}
+          />
+        </Suspense>
+      </ErrorBoundary>
       </>
     )
   }
-  return <>{demoNotice}<Today snap={snap} live={live} syncPhase={syncPhase} syncNotice={syncNotice} rememberHint={rememberHint} onRememberDone={() => setRememberHint(null)} onRefresh={refresh} onSnap={applySnap} onOpen={(id, initial, focusId) => {
+  return <>{demoNotice}{undoBar}<Today snap={snap} live={live} syncPhase={syncPhase} syncNotice={syncNotice} rememberHint={rememberHint} onRememberDone={() => setRememberHint(null)} onUndoable={handleUndoable} onRefresh={refresh} onSnap={applySnap} onOpen={(id, initial, focusId) => {
     setEntryId(id)
     setEntryInitial(initial || null)
     setEntryFocusId(focusId || null)

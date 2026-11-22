@@ -14,6 +14,9 @@ export class ClinicCore {
     this.listeners = new Set()
     this.byPatient = new Map()
     this.indexedDays = ""
+    // 每次写操作推进的单调版本号 + 本进程实例标识：客户端据此丢弃迟到的旧快照。
+    this.revision = 0
+    this.instanceId = id()
     // 新建病人/模板建档的短窗口幂等缓存（内存即可：只挡同进程内的超时重试）。
     this.recentCreates = new Map()
     // 每台设备最近一次批量操作的短时撤销快照（照旧/派发/套模板/移交），10 分钟有效。
@@ -44,6 +47,8 @@ export class ClinicCore {
   run(handler, { mutating = false } = {}) {
     if (!mutating) return { body: handler(), changed: false, sequence: 0, by: "" }
     const before = structuredClone(this.state)
+    // 先推进版本号：handler 里构造的视图带上新 revision，客户端才能按它丢弃旧响应。
+    this.revision = (Number(this.revision) || 0) + 1
     try {
       const body = handler()
       return { body, changed: true, sequence: 0, by: "" }

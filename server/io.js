@@ -47,8 +47,14 @@ export const ioMethods = {
     } catch {
       value = null
     }
-    this.backupHealthCache = { at: now, value }
-    return value
+    // 最近一次备份尝试失败时明确带上错误：只显示上次成功时间会给人「一直正常」的错觉。
+    const health = value
+      ? { ...value, error: this.backupError || "" }
+      : this.backupError
+        ? { lastAt: null, count: 0, error: this.backupError }
+        : null
+    this.backupHealthCache = { at: now, value: health }
+    return health
   },
 
   // 保存前把上一份完整数据抄进 backups。同一分钟内只抄一次，太频繁没有必要。
@@ -80,8 +86,13 @@ export const ioMethods = {
           /* 镜像失败不挡主备份 */
         }
       }
-    } catch {
-      /* 备份失败不挡保存，主文件照常写 */
+      // 这次备份成功：清掉之前记录的失败状态。
+      this.backupError = ""
+      this.backupHealthCache = null
+    } catch (error) {
+      // 备份失败不挡保存，但要让设置页看得见，不能继续显示「最近备份」像是一切正常。
+      this.backupError = error instanceof Error && error.message ? error.message : "自动备份失败"
+      this.backupHealthCache = null
     }
   },
 

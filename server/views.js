@@ -10,7 +10,7 @@ import {
   exerciseTemplateName,
 } from "../shared/equipment.js"
 import { mergedPairings } from "../shared/pairings.js"
-import { findTodayMark, sanitizeTodayMarks, todayMarkLine } from "../shared/today-marks.js"
+import { findItemTodayMark, sanitizeTodayMarks, todayMarkLine } from "../shared/today-marks.js"
 import { entryVersion, fail, todayKey, workSignature } from "./helpers.js"
 
 export const viewMethods = {
@@ -22,6 +22,9 @@ export const viewMethods = {
       staff: this.state.staff.map(({ id: staffId, name }) => ({ id: staffId, name })),
       me: this.state.staff.find((item) => item.id === meId) || null,
       date: todayKey(),
+      // 响应乱序守卫：同一实例内 revision 只增不减，客户端丢弃迟到的旧快照。
+      revision: Number.isFinite(Number(this.revision)) ? Number(this.revision) : 0,
+      instanceId: typeof this.instanceId === "string" ? this.instanceId : "",
     }
     if (base.stage !== "ready") return base
     const equipmentCatalog = equipmentCatalogSnapshot()
@@ -191,7 +194,7 @@ export const viewMethods = {
           order,
           targetId: item.targetId,
           targetTitle: targetTitle(item.targetId, item.side || null),
-          todayLine: todayMarkLine(findTodayMark(marks, item.targetId, item.side)),
+          todayLine: todayMarkLine(findItemTodayMark(marks, item)),
           side: item.side || null,
           technique: item.technique,
           direction: item.direction,
@@ -229,10 +232,17 @@ export const viewMethods = {
     const patient = this.state.patients.find((item) => item.id === entry.patientId)
     if (!patient) return null
     const done = entry.items.filter((item) => item.done).length
+    const marks = sanitizeTodayMarks(entry.todayMarks, this.authMode)
     // 单人治疗室所有活都是「我的」：档案带出来还没派工的项也能行内完成。
     const solo = this.state.staff.length === 1
     const mine = meId ? entry.items.filter((item) => solo || item.assigneeId === meId) : []
-    const mineNext = mine.find((item) => !item.done && this.executionState(entry, item).canExecute) || null
+    // 设备没开始就不算「下一项可完成」：行内按钮不能提供一个必然被服务端拒绝的动作。
+    const inlineCompletable = (item) => {
+      if (item.done) return false
+      if ((item.technique === "equipment" || item.equipmentTypeId) && !item.startedAt) return false
+      return this.executionState(entry, item).canExecute
+    }
+    const mineNext = mine.find(inlineCompletable) || null
     return {
       id: entry.id,
       patientId: patient.id,
@@ -245,6 +255,8 @@ export const viewMethods = {
       mineDone: mine.filter((item) => item.done).length,
       mineNextId: mineNext?.id || null,
       mineNextName: mineNext ? targetTitle(mineNext.targetId, mineNext.side || null) : "",
+      // 单人/行内完成也要看到「今天」的一句话和疼痛，不能只在大卡里显示。
+      mineNextTodayLine: mineNext ? todayMarkLine(findItemTodayMark(marks, mineNext)) : null,
       mineNextSig: mineNext ? workSignature(mineNext) : null,
       // 吩咐面板换人时按这张单自己的顺序设置初始化，不悄悄把并行单改成顺序执行。
       sequential: Boolean(entry.sequential),

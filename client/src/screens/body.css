@@ -33,7 +33,8 @@
 
 .body-stage-actions {
   position: absolute;
-  z-index: 3;
+  /* 失败提示层是 z-index 4：操作按钮必须浮在它上面，否则「重试」看不见也点不到。 */
+  z-index: 5;
   right: 8px;
   bottom: 8px;
   display: flex;
