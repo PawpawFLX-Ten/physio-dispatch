@@ -47,6 +47,7 @@ export class ClinicCore {
   run(handler, { mutating = false } = {}) {
     if (!mutating) return { body: handler(), changed: false, sequence: 0, by: "" }
     const before = structuredClone(this.state)
+    const previousRevision = this.revision
     // 先推进版本号：handler 里构造的视图带上新 revision，客户端才能按它丢弃旧响应。
     this.revision = (Number(this.revision) || 0) + 1
     try {
@@ -54,6 +55,7 @@ export class ClinicCore {
       return { body, changed: true, sequence: 0, by: "" }
     } catch (error) {
       this.state = before
+      this.revision = previousRevision
       this.rebuildDayIndex()
       throw error
     }

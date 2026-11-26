@@ -1,5 +1,6 @@
 // 病人页的小件：提示条、弹层容器、部位选择钮。
 import { targetTitle } from "@shared/catalog.js"
+import { AccessibleSheet } from "../../components/AccessibleSheet.jsx"
 
 export function Notice({ notice }) {
   if (!notice?.text) return null
@@ -13,19 +14,15 @@ export function Notice({ notice }) {
 
 export function Sheet({ title, children, onClose }) {
   return (
-    <div className="patient-shade" onClick={() => onClose?.()} role="presentation">
-      <div
-        className="patient-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title || "请选择"}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="patient-grab" />
-        {title ? <h2>{title}</h2> : null}
-        {children}
-      </div>
-    </div>
+    <AccessibleSheet
+      title={title}
+      onClose={onClose}
+      backdropClassName="patient-shade"
+      className="patient-sheet"
+      handleClassName="patient-grab"
+    >
+      {children}
+    </AccessibleSheet>
   )
 }
 

@@ -1,4 +1,4 @@
-// 加项面板：说一句 + 常见搭配芯片 + 搜肌肉 + 全部目标点选。
+// 常见搭配由主清单和加项面板共用；面板另含说一句、搜肌肉和全部目标点选。
 import { useMemo, useRef } from "react"
 import { TARGETS, allowsChief, allowsWork, doseLabel, hasSides, targetById, techniqueLabel, targetTitle } from "@shared/catalog.js"
 import { parseQuickOrder } from "@shared/quick-order.js"
@@ -10,6 +10,53 @@ import {
   normalizeQuickOrderSides,
 } from "./helpers.js"
 import { ChoiceButton, Notice, Sheet } from "./ui.jsx"
+
+export function EntryPairings({ entry, pairings, pending, onPickWork, compact = false, onMore }) {
+  const pairingIds = pairings?.[entry?.chiefSiteId] || []
+  // 腰/颈主诉本身无可侧化；旧服务端字段里可能残留上一次的 chiefSide，芯片必须以“无侧”呈现。
+  const pairingSide = hasSides(targetById(entry?.chiefSiteId)) ? entry?.chiefSide : null
+  const addedSpots = useMemo(
+    () => new Set((entry?.items || []).map((item) => `${item.targetId}:${item.side || ""}`)),
+    [entry],
+  )
+  if (!entry?.chiefSiteId || !pairingIds.length) return null
+
+  // 主页面最多四枚；无主诉侧时一枚靶点会拆成左右两枚，因此先少取一半。
+  const visibleIds = compact ? pairingIds.slice(0, pairingSide ? 4 : 2) : pairingIds
+  const chips = (
+    <PairingChips
+      ids={visibleIds}
+      side={pairingSide}
+      added={addedSpots}
+      disabled={pending}
+      splitSides
+      onPick={onPickWork}
+    />
+  )
+  if (!compact) {
+    return (
+      <div className="patient-pairing-block">
+        <p className="patient-label">常见搭配</p>
+        {chips}
+      </div>
+    )
+  }
+  return (
+    <details key={`${entry.id}:${entry.chiefSiteId}`} className="patient-pairings" open>
+      <summary>
+        常见搭配 <span className="patient-pairing-count">{`${pairingIds.length} 项`}</span>
+      </summary>
+      <div className="patient-pairing-content">
+        {chips}
+        {visibleIds.length < pairingIds.length ? (
+          <button type="button" className="patient-pairing-more" disabled={pending} onClick={onMore}>
+            更多搭配
+          </button>
+        ) : null}
+      </div>
+    </details>
+  )
+}
 
 export function ListPicker({
   entry,
@@ -52,14 +99,6 @@ export function ListPicker({
     [query],
   )
   const sideTags = (target) => (hasSides(target) ? ["left", "right"] : [null])
-  const pairingIds = pairings?.[entry?.chiefSiteId] || []
-  // 腰/颈主诉本身无可侧化；旧服务端字段里可能残留上一次的 chiefSide，芯片必须以“无侧”呈现。
-  const pairingSide = hasSides(targetById(entry?.chiefSiteId)) ? entry?.chiefSide : null
-  const addedSpots = useMemo(
-    () => new Set((entry?.items || []).map((item) => `${item.targetId}:${item.side || ""}`)),
-    [entry],
-  )
-
   return (
     <Sheet title="加项" onClose={onClose}>
       <Notice notice={notice} />
@@ -145,19 +184,12 @@ export function ListPicker({
           </div>
         ) : null}
       </form>
-      {pairingIds.length && !needSite ? (
-        <div className="patient-pairing-block">
-          <p className="patient-label">常见搭配</p>
-          <PairingChips
-            ids={pairingIds}
-            side={pairingSide}
-            added={addedSpots}
-            disabled={pending}
-            splitSides
-            onPick={(targetId, side) => onPickWork(targetId, side)}
-          />
-        </div>
-      ) : null}
+      <EntryPairings
+        entry={entry}
+        pairings={pairings}
+        pending={pending}
+        onPickWork={onPickWork}
+      />
       <input
         ref={sheetSearchRef}
         className="patient-search"

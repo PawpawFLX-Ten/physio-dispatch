@@ -137,6 +137,17 @@ test("离开病人页没有可写回的内容时不落盘；新鲜病症第一�
   assert.equal(saves(), 1)
 })
 
+test("没有可移交项时不写盘，也不发放必然失败的撤销令牌", (t) => {
+  const { store, entryId } = fixture(t)
+  const version = store.entryById(entryId).version
+  const saves = countSaves(store)
+  const result = store.reassignOpen({ deviceId: "doc", fromStaffId: store.device("aide"), toStaffId: store.device("doc") })
+  assert.equal(result.handoff.count, 0)
+  assert.equal(result.undoToken, null)
+  assert.equal(store.entryById(entryId).version, version)
+  assert.equal(saves(), 0)
+})
+
 test("删除不存在的项、重复删除：按达成处理，不写盘", (t) => {
   const { store, entryId } = fixture(t)
   const itemId = store.entryById(entryId).items[1].id

@@ -68,6 +68,53 @@ test("业务异常、SQL 异常都回滚内存和 SQLite，不提前广播成功
   assert.equal(new DurableClinicStore(disk).state.staff.length, 1)
 })
 
+test("审计 SQL 失败不留下未提交的 revision，下一次成功写入使用更新版本", (t) => {
+  const { store, disk, run } = room(t)
+  const before = JSON.stringify(store.state)
+  const sequence = store.sequence
+  const exec = disk.sql.exec
+  disk.sql.exec = (query, ...args) => {
+    if (query.startsWith("INSERT INTO audit")) throw new Error("模拟审计 SQL 失败")
+    return exec(query, ...args)
+  }
+  assert.throws(() => run(() => store.claim({ deviceId: "aide", staffName: "助手" })), /审计 SQL 失败/)
+  disk.sql.exec = exec
+  assert.equal(JSON.stringify(store.state), before)
+  assert.equal(store.sequence, sequence)
+  assert.equal(store.view("doc").revision, sequence)
+
+  const claimed = run(() => store.claim({ deviceId: "aide", staffName: "助手" }))
+  assert.equal(store.sequence, sequence + 1)
+  assert.equal(claimed.revision, sequence + 1)
+})
+
+test("云端派发事务失败不覆盖仍可向用户展示的上一次撤销令牌", (t) => {
+  const { store, disk, run } = room(t)
+  const patient = run(() => store.createPatient({ deviceId: "doc", name: "撤销缓存患者", conditionName: "左膝" }))
+  const entryId = patient.entry.id
+  run(() => store.quickAdd({ deviceId: "doc", entryId, chief: { targetId: "knee", side: "left" }, items: [
+    { targetId: "quad", side: "left", technique: "massage", direction: "along", dose: { minutes: 8 } },
+    { targetId: "hamstring", side: "left", technique: "release", direction: "along", dose: { minutes: 5 } },
+  ] }))
+  const firstInput = { deviceId: "doc", patientId: patient.entry.patientId, text: "第二项改成6分钟" }
+  const firstPreview = run(() => store.previewOrder(firstInput), false)
+  const first = run(() => store.dispatchOrder({ ...firstInput, token: firstPreview.token }))
+  const secondInput = { ...firstInput, text: "第二项改成7分钟" }
+  const secondPreview = run(() => store.previewOrder(secondInput), false)
+
+  const exec = disk.sql.exec
+  disk.sql.exec = (query, ...args) => {
+    if (query.startsWith("INSERT INTO audit")) throw new Error("模拟审计 SQL 失败")
+    return exec(query, ...args)
+  }
+  assert.throws(() => run(() => store.dispatchOrder({ ...secondInput, token: secondPreview.token })), /审计 SQL 失败/)
+  disk.sql.exec = exec
+  assert.equal(store.entryById(entryId).items[1].dose.minutes, 6)
+
+  run(() => store.undoLastAction({ deviceId: "doc", token: first.undoToken }))
+  assert.equal(store.entryById(entryId).items[1].dose.minutes, 5)
+})
+
 test("自动备份可下载恢复；恢复前发生其他改动会冲突；审计记录 Access 身份", (t) => {
   const { store, run } = room(t)
   run(() => store.createPatient({ deviceId: "doc", name: "会被恢复移除", conditionName: "左膝" }))
@@ -194,7 +241,14 @@ test("公开演示从云端记录里丢掉今天的疼，再写也不留下", (t
     deviceId: "doc", entryId, targetId: "quad", side: "left", pain: 9, limits: ["疼"], note: "不该留下",
   }), { mutating: true, email: "doctor@example.test", deviceId: "doc" })
   const view = JSON.parse(result.body)
+  assert.equal(result.changed, false)
   assert.deepEqual(view.entry.todayMarks, [])
   assert.equal(view.myTasks[0].todayLine, null)
   assert.equal(demo.state.days[todayKey()].entries[0].todayMarks, undefined)
+  const demoBeforeImport = JSON.stringify(demo.state)
+  assert.throws(
+    () => demo.importData({ deviceId: "doc", data: structuredClone(store.state) }),
+    /公开演示不能导入数据/,
+  )
+  assert.equal(JSON.stringify(demo.state), demoBeforeImport)
 })

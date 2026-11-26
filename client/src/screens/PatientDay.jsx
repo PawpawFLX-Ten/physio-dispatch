@@ -24,7 +24,7 @@ const BodyStage = lazy(() =>
 )
 import { EquipmentEditor } from "./patient/EquipmentEditor.jsx"
 import { EquipmentPicker } from "./patient/EquipmentPicker.jsx"
-import { ListPicker } from "./patient/ListPicker.jsx"
+import { EntryPairings, ListPicker } from "./patient/ListPicker.jsx"
 import { DoseControl, PlanList } from "./patient/PlanList.jsx"
 import { TodayMarkEditor } from "./patient/TodayMark.jsx"
 import { InstructionsEditor, WorkflowControls } from "./patient/InstructionsEditor.jsx"
@@ -51,7 +51,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   const [entry, setEntry] = useState(null)
   const [staff, setStaff] = useState([])
   const [patients, setPatients] = useState([])
-  // 常见搭配表：随 entryView 一起来，加项面板照它出芯片。
+  // 常见搭配表：随 entryView 一起来，主清单和加项面板照它出芯片。
   const [pairings, setPairings] = useState({})
   // 名单只有一个人时收起全部派工界面：项目自动记在那人名下（服务端本来就会这么派）。
   const solo = staff.length === 1
@@ -162,9 +162,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       markOpen,
   )
   useBackLayer(Boolean(entryId), handleBack)
-  useBackLayer(anySheet, () => {
-    closeSheets()
-  })
+  useBackLayer(anySheet, closeTopSheet)
   useBackLayer(reselecting, () => setReselecting(false))
   // 弹层一开就退出查看；没有关联肌肉的项也不停在查看里。人体只拿下面这份列表。
   const showInspect = Boolean(inspect) && !anySheet
@@ -566,7 +564,6 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   }
 
   function closeSheets() {
-    // 取消设备选择（点遮罩、返回键、Escape）也回手工模式：下一次点人体含义不变。
     if (equipmentTarget) setAddMode("manual")
     setAssignOpen(false)
     setItemAssignId(null)
@@ -584,6 +581,41 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     setManageOpen(false)
     setMoreOpen(false)
     setMarkOpen(false)
+  }
+
+  function closeEquipmentPicker() {
+    // 取消设备选择也回手工模式：下一次点人体按普通加项解释。
+    setEquipmentTarget(null)
+    setReplacingItemId(null)
+    setAddMode("manual")
+  }
+
+  function closeTopSheet() {
+    // 设备替换叠在项目卡上，单项派工叠在部位组上：返回只撤最上层，保留下层草稿。
+    if (equipmentTarget || replacingItemId) {
+      closeEquipmentPicker()
+      return
+    }
+    if (itemAssignId) {
+      setItemAssignId(null)
+      return
+    }
+    if (activeItemId) {
+      setActiveItemId(null)
+      return
+    }
+    if (bodyGroup) {
+      setBodyGroup(null)
+      return
+    }
+    // 其余弹层是替换关系（例如更多 → 改姓名），一次只存在一层。
+    closeSheets()
+  }
+
+  function openListPicker() {
+    setNotice(blankNotice)
+    closeSheets()
+    setListOpen(true)
   }
 
   async function submitCondition(event) {
@@ -674,6 +706,14 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       setApplyTmplOpen(false)
       if (undoToken) onUndoable?.({ text: "已套用模板", entryId, undoToken })
     })
+  }
+
+  function addWorkItem(targetId, side) {
+    if (!entry?.chiefSiteId) {
+      setNotice({ text: "先点要治的地方", tone: "error" })
+      return
+    }
+    mutate(() => api.addItem(entryId, targetId, side), { success: `已加 ${targetTitle(targetId, side)}` })
   }
 
   // 「说一句」的解析结果一次入库，面板留着继续说下一句。
@@ -1144,6 +1184,14 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
           <p className="patient-hint is-mode">设备模式：点人体部位（含主诉区域）选择设备；改主诉切回手动</p>
         ) : null}
         {!covering ? <Notice notice={notice} /> : null}
+        <EntryPairings
+          entry={entry}
+          pairings={pairings}
+          pending={pending}
+          compact
+          onPickWork={addWorkItem}
+          onMore={openListPicker}
+        />
         <PlanList
           items={entry.items || []}
           currentIndex={firstUndone}
@@ -1185,11 +1233,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
             type="button"
             className={(entry.items?.length || 0) === 0 ? "primary" : "secondary"}
             disabled={pending}
-            onClick={() => {
-              setNotice(blankNotice)
-              closeSheets()
-              setListOpen(true)
-            }}
+            onClick={openListPicker}
           >
             加项
           </button>
@@ -1883,13 +1927,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
               },
             )
           }}
-          onPickWork={(targetId, side) => {
-            if (!entry.chiefSiteId) {
-              setNotice({ text: "先点要治的地方", tone: "error" })
-              return
-            }
-            mutate(() => api.addItem(entryId, targetId, side), { success: `已加 ${targetTitle(targetId, side)}` })
-          }}
+          onPickWork={addWorkItem}
           onQuickAdd={quickAddParsed}
           quickText={listQuickText}
           onQuickText={setListQuickText}
@@ -1909,12 +1947,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
           mode={replacingItemId ? "replace" : "add"}
           title={replacingItemId ? "更换设备或动作" : "选择设备或动作"}
           onAdd={replacingItemId ? replaceEquipmentChoice : addEquipmentChoice}
-          onClose={() => {
-            setEquipmentTarget(null)
-            setReplacingItemId(null)
-            // 取消设备选择也回手工模式：下一次点人体按普通加项解释。
-            setAddMode("manual")
-          }}
+          onClose={closeEquipmentPicker}
         />
       ) : null}
 

@@ -87,9 +87,8 @@ function ExecutionInstructions({ text }) {
   )
 }
 
-export function ExecutionCard({ task, current, busy, locked = false, onOpen, onPatch }) {
+export function ExecutionCard({ task, current, busy, busyAction = null, locked = false, problem, onProblemChange, onOpen, onPatch }) {
   const [report, setReport] = useState(false)
-  const [problem, setProblem] = useState("")
   const equipment = task.technique === "equipment" || Boolean(task.equipmentTypeId)
   const started = Boolean(task.startedAt)
   const canExecute = task.canExecute !== false
@@ -133,9 +132,19 @@ export function ExecutionCard({ task, current, busy, locked = false, onOpen, onP
       </div>
       <div className="execution-foot">
         <div className="today-my-actions execution-actions">
-          {equipment && !started ? <button type="button" className="primary" disabled={busy || locked || !canExecute} onClick={() => onPatch({ started: true })}>开始设备</button> : null}
-          <button type="button" className={equipment && !started ? "secondary" : "primary"} disabled={busy || locked || !canExecute || Boolean(equipment && !started)} onClick={() => onPatch({ done: true })}>{busy ? "保存中…" : "完成并下一步"}</button>
-          {started ? <button type="button" className="secondary" disabled={busy || locked} onClick={() => onPatch({ started: false })}>结束设备</button> : null}
+          {equipment && !started ? (
+            <button type="button" className="primary" disabled={busy || locked || !canExecute} onClick={() => onPatch({ started: true })}>
+              {busyAction === "start" ? "正在开始…" : "开始设备"}
+            </button>
+          ) : null}
+          <button type="button" className={equipment && !started ? "secondary" : "primary"} disabled={busy || locked || !canExecute || Boolean(equipment && !started)} onClick={() => onPatch({ done: true })}>
+            {busyAction === "done" ? "正在完成…" : "完成并下一步"}
+          </button>
+          {started ? (
+            <button type="button" className="secondary" disabled={busy || locked} onClick={() => onPatch({ started: false })}>
+              {busyAction === "stop" ? "正在结束…" : "结束设备"}
+            </button>
+          ) : null}
           <button type="button" className="secondary" disabled={busy || locked} onClick={() => setReport(!report)}>遇到问题</button>
         </div>
         {report ? (
@@ -143,11 +152,11 @@ export function ExecutionCard({ task, current, busy, locked = false, onOpen, onP
             event.preventDefault()
             if (!problem.trim()) return
             const ok = await onPatch({ problem: problem.trim() })
-            if (ok) { setReport(false); setProblem("") }
+            if (ok) { setReport(false); onProblemChange("") }
           }}>
-            <label className="field">请联系{task.supervisorName || "主治"}并说明问题<textarea rows={2} maxLength={500} value={problem} required onChange={(event) => setProblem(event.target.value)} /></label>
+            <label className="field">请联系{task.supervisorName || "主治"}并说明问题<textarea rows={2} maxLength={500} value={problem} required disabled={busy} onChange={(event) => onProblemChange(event.target.value)} /></label>
             <p className="muted">反馈后暂停此项，不会自动结束设备；如仍在使用，请先处理现场。主治在整单的项目卡中处理后恢复。</p>
-            <button type="submit" className="secondary" disabled={busy || locked || !problem.trim()}>反馈并暂停此项</button>
+            <button type="submit" className="secondary" disabled={busy || locked || !problem.trim()}>{busyAction === "problem" ? "正在反馈…" : "反馈并暂停此项"}</button>
           </form>
         ) : null}
       </div>

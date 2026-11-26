@@ -758,10 +758,10 @@
   gap: 8px;
 }
 
-/* 后续任务的压缩摘要行：患者、目标、顺序和等待原因一行看完，点开才占整卡。 */
+/* 后续任务的压缩摘要：默认不占整卡，但剂量、等待原因和安全提醒都完整可读。 */
 .today-my-later {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) auto;
+  grid-template-columns: 30px minmax(0, 1fr);
   align-items: center;
   gap: 10px;
   width: 100%;
@@ -795,18 +795,25 @@
 .today-my-later-target {
   color: var(--muted);
   font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.today-my-later-safety {
+  color: var(--danger-strong);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .today-my-later-reason {
+  grid-column: 2;
   color: var(--muted-2);
   font-size: 12px;
-  max-width: 42%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .today-my-expanded {

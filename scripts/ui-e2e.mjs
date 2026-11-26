@@ -293,16 +293,29 @@ try {
   await clickButton(doctor.page, "收起")
   console.log("3c 点已标记肌肉出组：通过")
 
-  // 常见搭配：主诉（膝盖）定了，加项面板亮出该部位常用肌肉芯片，点一下直接加项。
-  await clickButton(doctor.page, "加项")
+  // 主清单直接露出常见搭配：不先开「加项」，点一下入库；区域可收起，更多仍进原面板。
   await waitText(doctor.page, ["常见搭配", "股四头肌"])
+  const pairingWithoutSheet = await run(doctor.page, `return !document.querySelector(".patient-shade")`)
+  if (!pairingWithoutSheet) throw new Error("常见搭配仍要先打开加项面板")
+  const compactPairingCount = await run(
+    doctor.page,
+    `return document.querySelectorAll(".patient-pairings .pairing-chip").length`,
+  )
+  if (!compactPairingCount || compactPairingCount > 4) throw new Error(`主清单搭配芯片不够紧凑：${compactPairingCount}`)
+  await run(doctor.page, `document.querySelector(".patient-pairings summary").click()`)
+  const pairingCollapsed = await run(
+    doctor.page,
+    `const area = document.querySelector(".patient-pairings"); return Boolean(area && !area.open)`,
+  )
+  if (!pairingCollapsed) throw new Error("常见搭配不能收起")
+  await run(doctor.page, `document.querySelector(".patient-pairings summary").click()`)
   const chipClicked = await run(doctor.page, `
-    const chip = [...document.querySelectorAll(".pairing-chip")].find((b) => b.textContent.includes("股四头肌"))
+    const chip = [...document.querySelectorAll(".patient-pairings .pairing-chip")].find((b) => b.textContent.includes("股四头肌"))
     if (!chip) return false
     chip.click()
     return true
   `)
-  if (!chipClicked) throw new Error("加项面板里没有股四头肌芯片")
+  if (!chipClicked) throw new Error("主清单里没有股四头肌芯片")
   await sleep(400)
   // 芯片自己也叫股四头肌，得分清：看治疗单行里是不是真多了一项。
   let quadOnList = false
@@ -313,9 +326,16 @@ try {
     )
     if (!quadOnList) await sleep(100)
   }
-  if (!quadOnList) throw new Error("点芯片没有把股四头肌加进治疗单")
+  if (!quadOnList) throw new Error("点主清单芯片没有把股四头肌加进治疗单")
+  await clickButton(doctor.page, "更多搭配")
+  await waitText(doctor.page, ["常见搭配", "髂胫束"])
+  const fullPairingCount = await run(
+    doctor.page,
+    `return document.querySelectorAll(".patient-sheet .patient-pairing-block .pairing-chip").length`,
+  )
+  if (fullPairingCount <= compactPairingCount) throw new Error("更多搭配没有进入完整的原加项面板")
   await clickButton(doctor.page, "收起")
-  console.log("3d 常见搭配芯片一键加项：通过")
+  console.log("3d 主清单常见搭配直选、折叠和更多搭配：通过")
 
   await clickButton(doctor.page, "返回")
   await waitText(doctor.page, ["今日单", "王阿姨"])
@@ -550,7 +570,12 @@ try {
   await brokenBodyPage.goto(`${BASE}/?device=1`, { waitUntil: "load" })
   await waitText(brokenBodyPage, ["今日单"])
   await clickButton(brokenBodyPage, "王阿姨")
-  await waitText(brokenBodyPage, ["人体暂时不可用", "清单、搜索和派工照常可用"])
+  await waitText(brokenBodyPage, ["人体暂时不可用", "清单、搜索和派工照常可用", "常见搭配"])
+  const pairingAvailableWithoutBody = await run(
+    brokenBodyPage,
+    `return Boolean(document.querySelector(".patient-pairings .pairing-chip:not(:disabled)"))`,
+  )
+  if (!pairingAvailableWithoutBody) throw new Error("人体分包失败后主清单搭配不可用")
   await clickButton(brokenBodyPage, "加项")
   await waitText(brokenBodyPage, ["常见搭配"])
   await brokenBody.close()
@@ -572,6 +597,82 @@ try {
   await waitText(brokenEntryPage, ["今日单", "王阿姨"])
   await brokenEntry.close()
   console.log("10 病人页分包失败有兜底并可返回今日单：通过")
+
+  // 嵌套弹层返回：设备替换叠在项目卡上；每次返回只撤一层，未保存参数不能丢。
+  await doctor.page.goto(`${BASE}/?device=1`, { waitUntil: "load" })
+  await waitText(doctor.page, ["今日单"])
+  await clickButton(doctor.page, "安排")
+  await waitText(doctor.page, ["搜病人或输新名字"])
+  await fillAria(doctor.page, "搜病人或输入新病人姓名", "返回测试")
+  await clickButton(doctor.page, "新建：返回测试")
+  await fill(doctor.page, "病症名称", "左膝")
+  await clickButton(doctor.page, "空白开始，进去点选")
+  await waitText(doctor.page, ["返回测试", "先点要治的地方"])
+  await clickButton(doctor.page, "加项")
+  await run(doctor.page, `
+    const input = document.querySelector(".patient-quick-input")
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set
+    set.call(input, "左膝 左股四头肌超声8分钟")
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  `)
+  await waitText(doctor.page, ["超声", "时长 8 分钟", "加 1 项"])
+  await clickButton(doctor.page, "加 1 项")
+  await waitText(doctor.page, ["左股四头肌", "超声 1 号机"])
+  await clickButton(doctor.page, "收起")
+
+  // 替换式弹层不能因逐层返回修复而重新打开已经被替换的「更多」。
+  await clickButton(doctor.page, "更多")
+  await waitText(doctor.page, ["执行安排", "改姓名"])
+  await clickButton(doctor.page, "改姓名")
+  await doctor.page.waitForFunction(`document.querySelector(".patient-sheet h2")?.textContent === "改姓名"`)
+  await sleep(200)
+  await run(doctor.page, "history.back()")
+  await doctor.page.waitForFunction(`document.querySelector(".patient-day") && !document.querySelector(".patient-sheet")`)
+  await sleep(200)
+  console.log("11a 更多到改姓名是替换关系，返回不会重开更多：通过")
+
+  const equipmentRowOpened = await run(doctor.page, `
+    const main = document.querySelector(".patient-row-main")
+    if (!main) return false
+    const rect = main.getBoundingClientRect()
+    const point = { clientX: rect.left + 20, clientY: rect.top + 20, pointerId: 71, button: 0 }
+    main.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, ...point }))
+    window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, ...point }))
+    return true
+  `)
+  if (!equipmentRowOpened) throw new Error("找不到设备项目卡对应的治疗行")
+  await waitText(doctor.page, ["设备信息", "更换设备或动作"])
+  await fill(doctor.page, "强度", "1.5")
+  const equipmentDraftReady = await run(doctor.page, `
+    const field = [...document.querySelectorAll(".patient-equipment-field")].find((node) => node.textContent.includes("强度"))
+    return field?.querySelector("input")?.value === "1.5"
+  `)
+  if (!equipmentDraftReady) throw new Error("设备参数草稿没有写入")
+  const replaceButton = doctor.page.getByRole("button", { name: "更换设备或动作", exact: true })
+  if (await replaceButton.isDisabled()) throw new Error("设备未开始也未完成，但更换按钮仍被禁用")
+  // 真实点击会先 pointerdown，清掉 PlanList 打开项目卡后用于吞掉配套 click 的 armed 标记。
+  await replaceButton.click()
+  await doctor.page.waitForFunction(`[...document.querySelectorAll(".patient-sheet h2")].some((node) => node.textContent === "更换设备或动作")`)
+  await sleep(200)
+
+  await run(doctor.page, "history.back()")
+  await doctor.page.waitForFunction(`(() => {
+    const sheets = [...document.querySelectorAll(".patient-sheet")]
+    const strength = [...document.querySelectorAll(".patient-equipment-field")]
+      .find((node) => node.textContent.includes("强度"))
+      ?.querySelector("input")
+    return sheets.length === 1
+      && sheets[0].querySelector("h2")?.textContent.includes("股四头肌")
+      && strength?.value === "1.5"
+  })()`, undefined, { timeout: 8000 })
+  await sleep(200)
+  await run(doctor.page, "history.back()")
+  await doctor.page.waitForFunction(`document.querySelector(".patient-day") && !document.querySelector(".patient-sheet")`)
+  await sleep(200)
+  await run(doctor.page, "history.back()")
+  await doctor.page.waitForFunction(`!document.querySelector(".patient-day")`)
+  await waitText(doctor.page, ["今日单"])
+  console.log("11b 返回依次关闭设备选择器、项目卡、病人页，参数草稿保留：通过")
 
   console.log("UI_E2E_OK")
   fs.rmSync(dataDir, { recursive: true, force: true })

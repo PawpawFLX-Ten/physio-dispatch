@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { AccessibleSheet } from "../components/AccessibleSheet.jsx"
 import { api } from "../api.js"
 import { TARGETS, allowsWork, targetById } from "@shared/catalog.js"
 import { CHIEF_SITES, DEFAULT_PAIRINGS } from "@shared/pairings.js"
@@ -80,17 +80,16 @@ export function SettingsSheet({ snap, pending, error, run, onClose, onRefresh })
     })
   }
 
-  return createPortal(
-            <div className="sheet-back" onClick={() => onClose()}>
-              <div
-                className="sheet"
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="settings-title"
-                onClick={(event) => event.stopPropagation()}
-              >
-                <div className="sheet-handle" />
-                <h2 id="settings-title">设置</h2>
+  return (
+    <AccessibleSheet
+      title="设置"
+      titleId="settings-title"
+      onClose={onClose}
+      backdropClassName="sheet-back"
+      className="sheet"
+      handleClassName="sheet-handle"
+      portal
+    >
                 <p className="muted">关掉标签后仍会记住这台手机绑定的名字。</p>
                 <p className="error sheet-error">{error}</p>
                 {clinicUrl ? (
@@ -454,8 +453,6 @@ export function SettingsSheet({ snap, pending, error, run, onClose, onRefresh })
                     </div>
                   </details>
                 ) : null}
-              </div>
-            </div>,
-      document.body,
-    )
+    </AccessibleSheet>
+  )
 }

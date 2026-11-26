@@ -334,6 +334,8 @@ export const entryMethods = {
         if (item && !item.done && item.startedAt) fail(409, "接收人已经开始了设备，请先结束使用再撤销移交")
       }
       // 只回滚仍是「移交后状态」的项：别人动过的保持现状，不猜。
+      // 版本记录只属于本次调用；保存失败后重试不能沿用上次未提交的记录。
+      const bumped = new Set()
       let restored = 0
       for (const change of op.changes) {
         const target = day.entries.find((row) => row.id === change.entryId)
@@ -341,7 +343,7 @@ export const entryMethods = {
         if (!item || item.done || item.assigneeId !== op.toStaffId) continue
         item.assigneeId = op.fromStaffId
         restored += 1
-        if (target && !op.bumped?.has(target.id)) { bumpEntryVersion(target); (op.bumped ||= new Set()).add(target.id) }
+        if (target && !bumped.has(target.id)) { bumpEntryVersion(target); bumped.add(target.id) }
       }
       for (const patientId of op.patientIds || []) {
         const patient = this.state.patients.find((row) => row.id === patientId)
@@ -1279,6 +1281,13 @@ export const entryMethods = {
         count += 1
       }
       if (changed) bumpEntryVersion(entry)
+    }
+    if (!count) {
+      return {
+        ...this.view(deviceId),
+        handoff: { fromStaffId: from.id, toStaffId: to.id, count: 0 },
+        undoToken: null,
+      }
     }
     for (const patientId of changedPatients) {
       const patient = this.state.patients.find((row) => row.id === patientId)

@@ -130,6 +130,11 @@ export class DurableClinicStore extends ClinicCore {
   // handler 及持久化均同步执行，期间绝不 await；事务失败后内存也回滚，失败不广播。
   run(handler, { mutating = false, email = "", deviceId = "" } = {}) {
     const before = mutating ? structuredClone(this.state) : null
+    const beforeRuntime = mutating ? {
+      revision: this.revision,
+      undoOps: new Map(this.undoOps),
+      recentCreates: new Map(this.recentCreates),
+    } : null
     this.dirty = false
     this.pendingAudit = []
     this.actorEmail = email
@@ -165,7 +170,16 @@ export class DurableClinicStore extends ClinicCore {
       const by = this.state.staff.find((person) => person.id === this.device(deviceId))?.name || ""
       return { body, changed, sequence: this.sequence, by }
     } catch (error) {
-      if (before) { this.state = before; this.rebuildDayIndex() }
+      if (before) {
+        this.state = before
+        this.revision = beforeRuntime.revision
+        if (this.dirty) {
+          // 注册撤销/幂等缓存发生在事务提交前；失败时不能把用户仍持有的旧令牌覆盖掉。
+          this.undoOps = beforeRuntime.undoOps
+          this.recentCreates = beforeRuntime.recentCreates
+        }
+        this.rebuildDayIndex()
+      }
       throw error
     } finally {
       this.dirty = false

@@ -396,6 +396,8 @@ try {
   await waitText(page, ["移交任务", "小李"])
   await page.locator(".today-handoff-person").filter({ hasText: "小李" }).click()
   await waitText(page, ["已移交"])
+  await page.locator(".today-last-action").waitFor()
+  if (await page.locator(".today-command-notice").count()) throw new Error("移交成功同时显示了重复提示")
   const afterHandoff = JSON.parse(fs.readFileSync(path.join(dataDir, "clinic.json"), "utf8"))
   const afterEntryForHandoff = Object.values(afterHandoff.days).flatMap((day) => day.entries).find((row) => row.id === patient.entry.id)
   const doctorAfter = afterHandoff.staff.find((person) => person.name === "之之")

@@ -131,6 +131,30 @@ test("接收人已开始设备时拒绝撤销移交", (t) => {
   assert.throws(() => store.undoLastAction({ deviceId: "doc", token: moved.undoToken }), /先结束使用/)
 })
 
+test("移交撤销保存失败后重试仍恢复派工并推进条目版本", (t) => {
+  const { store, entryId } = fixture(t)
+  const me = store.device("doc")
+  const aide = store.device("aide")
+  const itemId = store.entryById(entryId).items[0].id
+  store.patchItem({ deviceId: "doc", entryId, itemId, patch: { assigneeId: aide } })
+  const moved = store.reassignOpen({ deviceId: "doc", fromStaffId: aide, toStaffId: me })
+  const movedVersion = store.entryById(entryId).version
+
+  const save = store.save
+  store.save = () => { throw new Error("模拟磁盘满") }
+  assert.throws(
+    () => store.run(() => store.undoLastAction({ deviceId: "doc", token: moved.undoToken }), { mutating: true }),
+    /磁盘满/,
+  )
+  store.save = save
+  assert.equal(store.entryById(entryId).items[0].assigneeId, me)
+  assert.equal(store.entryById(entryId).version, movedVersion)
+
+  store.undoLastAction({ deviceId: "doc", token: moved.undoToken })
+  assert.equal(store.entryById(entryId).items[0].assigneeId, aide)
+  assert.equal(store.entryById(entryId).version, movedVersion + 1)
+})
+
 test("删除快照保留设备类型、机台、动作模板和参数", () => {
   const snapshot = itemSnapshot({
     id: "x",

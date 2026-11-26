@@ -165,6 +165,7 @@ test("视图带工作签名与顺序设置，改剂量后签名变化可被客�
 test("写操作保存失败时内存与广播都回到操作前（run 事务边界）", (t) => {
   const { store, entryId } = fixture(t)
   const before = JSON.stringify(store.state)
+  const revision = store.revision
   let emitted = 0
   const off = store.subscribe(() => { emitted += 1 })
   const save = store.save
@@ -174,6 +175,7 @@ test("写操作保存失败时内存与广播都回到操作前（run 事务边�
     /磁盘满/,
   )
   assert.equal(JSON.stringify(store.state), before)
+  assert.equal(store.revision, revision)
   assert.equal(emitted, 0)
   store.save = save
   off()

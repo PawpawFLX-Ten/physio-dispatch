@@ -32,8 +32,24 @@ function canAutoComplete(item, knownSig) {
   return true
 }
 
+function patchAction(patch) {
+  if (patch.started === true) return "start"
+  if (patch.started === false) return "stop"
+  if (patch.done === true) return "done"
+  if (typeof patch.problem === "string") return "problem"
+  return "save"
+}
+
+const pendingActionText = {
+  start: "正在开始设备",
+  stop: "正在结束设备",
+  done: "正在完成",
+  problem: "正在反馈",
+  save: "正在保存",
+}
+
 export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRememberDone, onUndoable, onRefresh, onSnap, onOpen }) {
-  const today = snap.today || []
+  const today = useMemo(() => snap.today || [], [snap.today])
   const [banner, setBanner] = useState("")
   const [error, setError] = useState("")
   const [settings, setSettings] = useState(false)
@@ -46,6 +62,8 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   const [equipmentView, setEquipmentView] = useState(() => storedTodayView() === "equipment")
   // 我的任务队列：手动展开过的后续任务（当前项和使用中设备项默认展开，不用记）。
   const [expandedKeys, setExpandedKeys] = useState(() => new Set())
+  // 草稿跟着任务走：收起卡片或临时切视图不会清掉还没提交的反馈。
+  const [feedbackDrafts, setFeedbackDrafts] = useState({})
   const prevMineCount = useRef(null)
   // ref 当同步守卫拦双击，state 让按钮变灰看得见。
   const pendingRef = useRef(false)
@@ -202,12 +220,15 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
     }
   }, [myOpenTasks, multi])
 
-  // 行内完成：只锁正在做的那一行（别的行照常点），返回值就是最新视图，不再重拉一遍。
+  // 行内完成共用一把写锁；等待时所有完成按钮都明确禁用，不做看似可点的假动作。
   const [busyEntryId, setBusyEntryId] = useState(null)
+  const busyEntryRef = useRef(null)
   const [busyTaskId, setBusyTaskId] = useState(null)
+  const [busyAction, setBusyAction] = useState(null)
   const busyTaskRef = useRef(false)
   function completeMine(entry) {
-    if (!entry.mineNextId || busyEntryId) return
+    if (!entry.mineNextId || busyEntryRef.current) return
+    busyEntryRef.current = entry.id
     setBusyEntryId(entry.id)
     setError("")
     Promise.resolve(api.patchItem(entry.id, entry.mineNextId, { done: true }, entry.version))
@@ -231,7 +252,10 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
         await onRefresh().catch(() => {})
         setError(err instanceof Error ? err.message : "未能保存")
       })
-      .finally(() => setBusyEntryId(null))
+      .finally(() => {
+        busyEntryRef.current = null
+        setBusyEntryId(null)
+      })
   }
 
   // 我的任务队列：完成/开始/结束都走同一条 PATCH。
@@ -241,6 +265,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
     if (!task?.entryId || !itemId || busyTaskRef.current) return false
     busyTaskRef.current = true
     setBusyTaskId(key)
+    setBusyAction(patchAction(patch))
     setError("")
     try {
       const next = await api.patchItem(task.entryId, itemId, patch, task.entryVersion)
@@ -273,6 +298,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
     } finally {
       busyTaskRef.current = false
       setBusyTaskId(null)
+      setBusyAction(null)
     }
     return false
   }
@@ -302,19 +328,21 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   // 微信内置浏览器调不起系统打印：别放一个点了没反应的按钮。
   const canPrint = !/MicroMessenger/i.test(navigator.userAgent)
 
-  // 安排面板里完成了某个动作：上报给 App 的撤销条（有撤销标识时），这里只留一句成功提示。
+  // 有撤销条时只保留下一步操作；旧服务端没有撤销标识时才用本地成功提示兜底。
   function handleArrangeAction(action) {
+    const hasUndoBar = Boolean(onUndoable && action?.undoToken)
     onUndoable?.(action || null)
-    if (action?.text) setCommandNotice(action.text)
+    setCommandNotice(hasUndoBar ? "" : action?.text || "")
   }
 
   function finishHandoff(result) {
     setHandoffGroup(null)
     const count = result?.handoff?.count ?? 0
+    const hasUndoBar = Boolean(onUndoable && result?.undoToken)
     onUndoable?.(result?.undoToken
       ? { text: `已移交 ${count} 项`, undoToken: result.undoToken }
       : null)
-    setCommandNotice(`已移交 ${count} 项`)
+    setCommandNotice(hasUndoBar ? "" : `已移交 ${count} 项`)
   }
 
   return (
@@ -544,8 +572,8 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
             )
           ) : mineOnly && myTasks !== null ? (
             <section className="today-my-queue" aria-label="我的任务">
-              {/* 保存期间队列里其他按钮看似可点、实际会被忽略：明确禁用并说清在等什么。 */}
-              {busyTaskId ? <p className="today-my-saving" role="status">正在保存上一项，其他操作稍候…</p> : null}
+              {/* 保存期间队列共用一把写锁：其他按钮明确禁用，并说清在等什么。 */}
+              {busyTaskId ? <p className="today-my-saving" role="status">{`${pendingActionText[busyAction] || pendingActionText.save}，其他操作稍候…`}</p> : null}
               {myOpenTasks.length ? (
                 <div className="today-my-list">
                   {myOpenTasks.map((task, myIndex) => {
@@ -572,6 +600,9 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                           <span className="today-my-later-body">
                             <strong>{task.patientName}</strong>
                             <span className="today-my-later-target">{task.targetTitle}{task.equipmentSummary ? ` · ${task.equipmentSummary}` : ""}</span>
+                            {task.todayLine ? <span className="today-my-later-safety">{task.todayLine}</span> : null}
+                            {task.caution ? <span className="today-my-later-safety">{`特别交代：${task.caution}`}</span> : null}
+                            {task.note ? <span className="today-my-later-safety">{`患者提醒：${task.note}`}</span> : null}
                           </span>
                           <span className="today-my-later-reason">{task.reason || "待执行"}</span>
                         </button>
@@ -592,7 +623,17 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                             收起
                           </button>
                         ) : null}
-                        <ExecutionCard task={task} current={isCurrent} busy={busy} locked={locked} onOpen={() => onOpen(task.entryId)} onPatch={(patch) => patchMyTask(task, patch)} />
+                        <ExecutionCard
+                          task={task}
+                          current={isCurrent}
+                          busy={busy}
+                          busyAction={busy ? busyAction : null}
+                          locked={locked}
+                          problem={feedbackDrafts[key] || ""}
+                          onProblemChange={(value) => setFeedbackDrafts((current) => ({ ...current, [key]: value }))}
+                          onOpen={() => onOpen(task.entryId)}
+                          onPatch={(patch) => patchMyTask(task, patch)}
+                        />
                       </div>
                     )
                   })}
@@ -704,10 +745,10 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                     <button
                       type="button"
                       className="today-complete"
-                      disabled={busyEntryId === entry.id}
+                      disabled={Boolean(busyEntryId)}
                       onClick={() => completeMine(entry)}
                     >
-                      完成
+                      {busyEntryId === entry.id ? "正在完成…" : "完成"}
                     </button>
                   ) : null}
                 </div>
