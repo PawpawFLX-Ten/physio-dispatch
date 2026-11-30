@@ -26,8 +26,8 @@ function openStore() {
   return { store, file }
 }
 
-function patientWithChief(store, side = "right", conditionName = "右膝疼痛") {
-  const created = store.createPatient({ deviceId: "doc", name: "王阿姨", conditionName })
+function patientWithChief(store, side = "right", conditionName = "右膝疼痛", name = "王阿姨") {
+  const created = store.createPatient({ deviceId: "doc", name, conditionName })
   store.setChief({ deviceId: "doc", entryId: created.entry.id, targetId: "knee", side })
   return created
 }
@@ -322,7 +322,8 @@ test("sideable equipment requires a real side, while explicit side wins over chi
   })
   assert.equal(explicit.entry.items[1].side, "left")
 
-  const noSide = patientWithChief(store, null, "膝痛待侧")
+  // 第二位是另一位患者：同名必须带编号才能建档，这里直接换名字，测的还是侧别规则。
+  const noSide = patientWithChief(store, null, "膝痛待侧", "李叔")
   assert.throws(
     () =>
       store.addItem({

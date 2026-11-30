@@ -10,6 +10,7 @@ import {
 } from "../shared/equipment.js"
 import { sanitizePairings } from "../shared/pairings.js"
 import { canonicalTodayMarks, withoutTodayMarkFields } from "../shared/today-marks.js"
+import { normalizePatientCode } from "../shared/patients.js"
 import { instructionFields } from "../shared/workflow.js"
 
 export function id() {
@@ -199,6 +200,9 @@ function sanitizePatient(patient, staffIds) {
   if (typeof patient.lastAssigneeId === "string" && staffIds.has(patient.lastAssigneeId)) {
     cleaned.lastAssigneeId = patient.lastAssigneeId
   }
+  // 就诊编号：同名患者靠它区分；没填就不带字段，旧档案导出前后一致。
+  const code = normalizePatientCode(patient.code)
+  if (code) cleaned.code = code
   return cleaned
 }
 
@@ -360,24 +364,31 @@ export function normalizeLoadedState(data, authMode) {
     devices: data.devices && typeof data.devices === "object" && !Array.isArray(data.devices) ? data.devices : {},
     patients: data.patients
       .filter((patient) => patient && typeof patient === "object" && typeof patient.id === "string")
-      .map((patient) => ({
-        ...patient,
-        name: String(patient.name ?? ""),
-        conditions: (Array.isArray(patient.conditions) ? patient.conditions : [])
-          .filter((condition) => condition && typeof condition === "object")
-          .map((condition) => {
-            const next = {
-              ...condition,
-              items: Array.isArray(condition.items)
-                ? condition.items
-                    .filter((row) => row && typeof row === "object")
-                    .map((row) => withoutTodayMarkFields({ ...row, ...sanitizeItemEquipment(row, row.technique) }))
-                : [],
-            }
-            delete next.todayMarks
-            return next
-          }),
-      })),
+      .map((patient) => {
+        const next = {
+          ...patient,
+          name: String(patient.name ?? ""),
+          conditions: (Array.isArray(patient.conditions) ? patient.conditions : [])
+            .filter((condition) => condition && typeof condition === "object")
+            .map((condition) => {
+              const inner = {
+                ...condition,
+                items: Array.isArray(condition.items)
+                  ? condition.items
+                      .filter((row) => row && typeof row === "object")
+                      .map((row) => withoutTodayMarkFields({ ...row, ...sanitizeItemEquipment(row, row.technique) }))
+                  : [],
+              }
+              delete inner.todayMarks
+              return inner
+            }),
+        }
+        // 编号只认非空字符串：数字、空白等别的形状按没有编号处理，重载后仍是规范形。
+        const code = normalizePatientCode(patient.code)
+        if (code) next.code = code
+        else delete next.code
+        return next
+      }),
     templates: (Array.isArray(data.templates) ? data.templates : [])
       .filter((template) => template && typeof template === "object")
       .map((template) => {

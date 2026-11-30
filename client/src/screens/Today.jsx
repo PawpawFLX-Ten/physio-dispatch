@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { api } from "../api.js"
 import { matchesInitials } from "../pinyin.js"
+import { patientTitle } from "@shared/patients.js"
 import { ArrangeSheet } from "./ArrangeSheet.jsx"
 import { SettingsSheet } from "./SettingsSheet.jsx"
 import { TodayHandoffSheet } from "./TodayHandoffSheet.jsx"
@@ -38,6 +39,11 @@ function patchAction(patch) {
   if (patch.done === true) return "done"
   if (typeof patch.problem === "string") return "problem"
   return "save"
+}
+
+// 患者名字给人看的写法：重名或填了编号的带标识（张伟（0012）），各视图同一份。
+function titleOf(row) {
+  return patientTitle(row.patientName, row.patientTag)
 }
 
 const pendingActionText = {
@@ -170,7 +176,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
     if (!q) return shownToday
     return shownToday.filter(
       (entry) =>
-        matchesInitials(q, entry.patientName) ||
+        matchesInitials(q, entry.patientName) || matchesInitials(q, entry.patientCode) ||
         (entry.conditionNames || []).some((conditionName) => matchesInitials(q, conditionName)),
     )
   }, [shownToday, todayQuery])
@@ -359,7 +365,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
               <ul>
                 {group.patients.map((row) => (
                   <li key={row.entryId}>
-                    {`${row.patientName} ${row.done}/${row.total}`}
+                    {`${titleOf(row)} ${row.done}/${row.total}`}
                     {row.lastDoneAt ? `完于 ${timeLabel(row.lastDoneAt)}` : ""}
                     {row.done < row.total ? " □ 未完" : ""}
                     {row.note ? ` ⚠ ${row.note}` : ""}
@@ -518,7 +524,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                     {currentTask ? (
                       <p className="today-equipment-current">
                         <span className="today-equipment-current-label">{currentLabel}</span>
-                        {[currentTask.patientName, currentTask.assigneeName, currentTask.targetTitle]
+                        {[titleOf(currentTask), currentTask.assigneeName, currentTask.targetTitle]
                           .filter(Boolean)
                           .join(" · ")}
                         {currentQueue}
@@ -546,7 +552,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                                 {task.order ?? "·"}
                               </span>
                               <span className="today-equipment-body">
-                                <span className="today-equipment-patient">{task.patientName}</span>
+                                <span className="today-equipment-patient">{titleOf(task)}</span>
                                 {task.targetTitle ? <span className="today-equipment-target">{task.targetTitle}</span> : null}
                                 <span className="today-equipment-summary">{task.equipmentSummary || title}</span>
                                 {task.linkedTargetTitles?.length ? (
@@ -598,7 +604,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                         >
                           <span className="today-my-later-order">{myIndex + 1}</span>
                           <span className="today-my-later-body">
-                            <strong>{task.patientName}</strong>
+                            <strong>{titleOf(task)}</strong>
                             <span className="today-my-later-target">{task.targetTitle}{task.equipmentSummary ? ` · ${task.equipmentSummary}` : ""}</span>
                             {task.todayLine ? <span className="today-my-later-safety">{task.todayLine}</span> : null}
                             {task.caution ? <span className="today-my-later-safety">{`特别交代：${task.caution}`}</span> : null}
@@ -683,7 +689,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                         className="row-btn today-row"
                         onClick={() => onOpen(row.entryId)}
                       >
-                        <span className="today-name">{row.patientName}</span>
+                        <span className="today-name">{titleOf(row)}</span>
                         <span className="today-count">{`${row.done}/${row.total}`}</span>
                       </button>
                     ))}
@@ -699,7 +705,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                   className="today-search today-filter"
                   type="search"
                   value={todayQuery}
-                  placeholder="搜今天的病人，可输拼音首字母"
+                  placeholder="搜今天的病人，可输编号或拼音首字母"
                   aria-label="搜今天的病人"
                   onChange={(event) => setTodayQuery(event.target.value)}
                 />
@@ -724,7 +730,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                     className="row-btn today-row"
                     onClick={() => onOpen(todayByPatient.get(entry.patientId)?.id || entry.id, undefined, entry.firstProblemItemId || undefined)}
                   >
-                    <span className="today-name">{entry.patientName}</span>
+                    <span className="today-name">{titleOf(entry)}</span>
                     {entry.note ? <span className="today-note">{`⚠ ${entry.note}`}</span> : null}
                     {entry.needsReview ? <span className="today-note">{`${entry.needsReview} 项需主治处理${entry.firstProblemItemId ? " · 点击直达" : " · 进入项目卡查看"}`}</span> : null}
                     {entry.visitCount > 1 ? <span className="today-visit">{`第${entry.visitCount}次来`}</span> : null}

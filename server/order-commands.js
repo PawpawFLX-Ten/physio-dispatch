@@ -107,12 +107,12 @@ export const orderCommandMethods = {
       const undoToken = this.registerUndo(input.deviceId, prevEntry
         ? {
             kind: "restore", entryId: entry.id, expectedVersion: entryVersion(entry),
-            snapshot: prevEntry, label: `吩咐更新 ${patient.name}`,
+            snapshot: prevEntry, label: `吩咐更新 ${this.patientLabel(patient)}`,
           }
         : {
-            kind: "drop", entryId: entry.id, expectedVersion: entry.version, label: `吩咐安排 ${patient.name}`,
+            kind: "drop", entryId: entry.id, expectedVersion: entry.version, label: `吩咐安排 ${this.patientLabel(patient)}`,
           })
-      this.audit(input.deviceId, "预览后派发", { 病人: patient.name, 改动: draft.changes })
+      this.audit(input.deviceId, "预览后派发", { 病人: this.patientLabel(patient), 改动: draft.changes })
       return { ...result, undoToken }
     } catch (error) {
       this.state = snapshot

@@ -15,6 +15,7 @@ import {
 } from "@shared/catalog.js"
 import { highlightTargets, itemsOnSpot } from "@shared/body-marks.js"
 import { findTodayMark, painByOrder, painOrderKeys, parseTodayMark } from "@shared/today-marks.js"
+import { PATIENT_CODE_MAX, patientIdentityClash, patientIdentityMessage, patientTitle } from "@shared/patients.js"
 import { useBackLayer } from "../back-layer.js"
 import { ErrorBoundary } from "../ErrorBoundary.jsx"
 // 人体舞台单独成包：Three.js 和模型加载逻辑只在真正展开人体时下载；
@@ -89,6 +90,8 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   const [historyOpen, setHistoryOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameText, setRenameText] = useState("")
+  // 就诊编号跟着姓名一起改：同名患者靠它区分。
+  const [renameCode, setRenameCode] = useState("")
   const [manageOpen, setManageOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   // 人体不可用（或还没项目）时，也能从主诉旁直接记今天的疼痛与限制。
@@ -463,7 +466,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         const left = await api.leave(entryId, false)
         if (!mountedRef.current) return
         onBack(left, latest.entry?.leaveAsk
-          ? { remember: { entryId, patientName: latest.entry.patientName || entry?.patientName || "" } }
+          ? { remember: { entryId, patientName: patientTitle(latest.entry.patientName, latest.entry.patientTag) || entry?.patientName || "" } }
           : undefined)
       } catch (err) {
         if (!mountedRef.current) return
@@ -645,11 +648,14 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
 
   // 左滑去掉之后给反悔的机会：先删，撤销用 restore 把完整快照插回原位。
   function removeWithUndo(itemId) {
-    const snapshot = entry?.items || []
-    const index = snapshot.findIndex((item) => item.id === itemId)
-    const item = index >= 0 ? itemSnapshot(snapshot[index]) : null
-    // 撤销校验用：删完之后清单本来的样子，服务端对得上才按原位插回。
-    const afterIds = snapshot.filter((row) => row.id !== itemId).map((row) => row.id)
+    let index, item, afterIds
+    function capture(items) {
+      index = items.findIndex((row) => row.id === itemId)
+      item = index >= 0 ? itemSnapshot(items[index]) : null
+      // 撤销校验用：删完之后清单本来的样子，服务端对得上才按原位插回。
+      afterIds = items.filter((row) => row.id !== itemId).map((row) => row.id)
+    }
+    capture(entry?.items || [])
     let removedElsewhere = false
     setUndo(null)
     return mutate(
@@ -663,6 +669,8 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
             removedElsewhere = true
             return fresh
           }
+          // 重试删的是最新版：撤销也必须还原这份，不能复活旧剂量、旧派工或旧顺序。
+          capture(fresh.entry.items)
           return api.removeItem(entryId, itemId, fresh.entry?.version)
         }),
       { fail: "未能保存" },
@@ -840,23 +848,24 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       setNotice({ text: "请填写病人姓名", tone: "error" })
       return
     }
-    const clash = patients.find((patient) => patient.id !== entry.patientId && patient.name === trimmed)
+    // 和服务端同一条规则先在本地过一遍：撞车就当场说清怎么办，不发注定失败的请求。
+    const clash = patientIdentityClash(patients, { name: trimmed, code: renameCode, exceptId: entry.patientId })
     if (clash) {
-      setNotice({ text: `已有叫${trimmed}的病人`, tone: "error" })
+      setNotice({ text: patientIdentityMessage(clash, trimmed, renameCode), tone: "error" })
       return
     }
     const ok = await mutate(
       async () => {
-        await api.renamePatient(entry.patientId, trimmed)
+        await api.renamePatient(entry.patientId, trimmed, renameCode.trim())
         return api.entry(entryId)
       },
-      { success: "姓名已改", fail: "未能保存" },
+      { success: "姓名已存", fail: "未能保存" },
     )
     if (ok) setRenameOpen(false)
   }
 
   function archivePatient() {
-    if (!window.confirm(`把「${entry.patientName}」归档？之后不会出现在加入病人列表里，今日单和历史仍保留。`)) {
+    if (!window.confirm(`把「${patientTitle(entry.patientName, entry.patientTag)}」归档？之后不会出现在加入病人列表里，今日单和历史仍保留。`)) {
       return
     }
     mutate(
@@ -900,7 +909,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       onBack()
       return
     }
-    if (!window.confirm(`把「${entry.patientName}」从今日单拿掉？`)) {
+    if (!window.confirm(`把「${patientTitle(entry.patientName, entry.patientTag)}」从今日单拿掉？`)) {
       return
     }
     if (backLock.current) return
@@ -1035,9 +1044,11 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   const unusedConditions = (entry.conditions || []).filter(
     (condition) => !(entry.conditionIds || []).includes(condition.id),
   )
-  const renameClash =
-    renameText.trim() &&
-    patients.find((patient) => patient.id !== entry.patientId && patient.name === renameText.trim())
+  // 改名会不会和别人撞车（同名必须带不同编号）：用和服务端同一条规则，提交按钮先灰掉。
+  const renameClash = renameText.trim()
+    ? patientIdentityClash(patients, { name: renameText, code: renameCode, exceptId: entry.patientId })
+    : null
+  const renameClashText = renameClash ? patientIdentityMessage(renameClash, renameText.trim(), renameCode) : ""
   const inspectNames = []
   {
     const seen = new Set()
@@ -1055,7 +1066,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         <button type="button" className="back" onClick={handleBack}>
           返回
         </button>
-        <h1>{entry.patientName}</h1>
+        <h1>{patientTitle(entry.patientName, entry.patientTag)}</h1>
         {live === false ? (
           <p className="patient-offline" role="status">连接断了，正在重连…恢复后自动刷新</p>
         ) : null}
@@ -1377,6 +1388,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
             onClick={() => {
               setMoreOpen(false)
               setRenameText(entry.patientName || "")
+              setRenameCode(entry.patientCode || "")
               setRenameOpen(true)
             }}
           >
@@ -1899,7 +1911,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
                 aria-pressed={copyPatientId === patient.id}
                 onClick={() => setCopyPatientId(patient.id)}
               >
-                {patient.name}
+                {patientTitle(patient.name, patient.tag)}
               </button>
             ))}
           </div>
@@ -1984,7 +1996,18 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
                 onChange={(event) => setRenameText(event.target.value)}
               />
             </label>
-            {renameClash ? <p className="error">{`已有叫${renameClash.name}的病人`}</p> : null}
+            <label className="field">
+              就诊编号（同名时用来区分）
+              <input
+                value={renameCode}
+                autoComplete="off"
+                enterKeyHint="done"
+                maxLength={PATIENT_CODE_MAX}
+                placeholder="如 0012"
+                onChange={(event) => setRenameCode(event.target.value)}
+              />
+            </label>
+            {renameClash ? <p className="error">{renameClashText}</p> : null}
             <button className="primary" type="submit" disabled={pending || Boolean(renameClash)}>
               存下
             </button>

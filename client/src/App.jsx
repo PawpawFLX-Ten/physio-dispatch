@@ -120,9 +120,18 @@ export default function App() {
     setUndoError("")
     Promise.resolve(api.undoToday(action.undoToken))
       .then((next) => {
-        noteSession(next)
-        setSnap(next)
+        applySnap(next)
         setLastAction(null)
+        // 本机事件会被实时连接过滤；病人页还有独立状态，撤销后要主动对账。
+        if (entryId) {
+          if (next.today?.some((entry) => entry.id === entryId)) {
+            setPulse((n) => n + 1)
+          } else {
+            setEntryId(null)
+            setEntryInitial(null)
+            setEntryFocusId(null)
+          }
+        }
       })
       .catch((err) => {
         // 失败或超时都主动对账一次：不让界面停在「以为撤销了」的旧状态。

@@ -177,6 +177,36 @@ test("删除快照保留设备类型、机台、动作模板和参数", () => {
   assert.deepEqual(snapshot.linkedTargets, [{ targetId: "hamstring", side: "left" }])
 })
 
+test("删除后撤销完整恢复操作说明与暂停反馈，不能把待处理项变回可执行", (t) => {
+  const { store, entryId } = fixture(t)
+  const itemId = store.entryById(entryId).items[0].id
+  const instructions = {
+    position: "仰卧",
+    instructions: "核对侧别后按主治安排操作",
+    caution: "不确定时联系主治",
+    demoUrl: "https://example.com/demo",
+  }
+  store.patchItem({ deviceId: "doc", entryId, itemId, patch: instructions })
+  const paused = store.patchItem({ deviceId: "aide", entryId, itemId, patch: { problem: "请确认体位" } })
+  const snapshot = itemSnapshot(paused.entry.items[0])
+  const removed = store.removeItem({ deviceId: "doc", entryId, itemId, expectedVersion: paused.entry.version })
+  const restored = store.restoreItem({
+    deviceId: "doc", entryId, index: 0, item: snapshot,
+    afterIds: removed.entry.items.map((row) => row.id),
+  }).entry.items[0]
+  for (const [key, value] of Object.entries(instructions)) assert.equal(restored[key], value)
+  assert.equal(restored.problem, "请确认体位")
+  assert.equal(restored.problemBy, store.device("aide"))
+  assert.equal(restored.canExecute, false)
+  assert.match(restored.reason, /需主治处理/)
+  // 重启后仍保留说明和暂停状态。
+  store.load()
+  const loaded = store.entryView("doc", entryId).entry.items[0]
+  assert.equal(loaded.caution, instructions.caution)
+  assert.equal(loaded.problem, restored.problem)
+  assert.equal(loaded.canExecute, false)
+})
+
 // ---- 今日标记关联规则 ----
 
 test("只在关联目标上的标记，执行卡也能看到；疼痛数字不串到关联肌肉", () => {

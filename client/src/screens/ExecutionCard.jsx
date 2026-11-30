@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { directionLabel, doseLabel, techniqueLabel } from "@shared/catalog.js"
+import { patientTitle } from "@shared/patients.js"
 
 function textOf(value) {
   return typeof value === "string" ? value.trim() : ""
@@ -104,7 +105,7 @@ export function ExecutionCard({ task, current, busy, busyAction = null, locked =
       <div className="execution-head">
         <p className="execution-status">{current ? "当前步骤 · " : ""}{task.reason || "待执行"}</p>
         <div className="execution-heading">
-          <h3>{task.patientName}{task.bedLabel ? ` · ${task.bedLabel}` : ""}</h3>
+          <h3>{patientTitle(task.patientName, task.patientTag)}{task.bedLabel ? ` · ${task.bedLabel}` : ""}</h3>
           <button type="button" className="today-gear" onClick={onOpen}>查看整单</button>
         </div>
         <h2 className="execution-target">{task.targetTitle}</h2>

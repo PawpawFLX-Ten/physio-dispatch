@@ -10,6 +10,7 @@ import {
   exerciseTemplateName,
 } from "../shared/equipment.js"
 import { mergedPairings } from "../shared/pairings.js"
+import { patientCodeOf, patientTagMap, patientTitle } from "../shared/patients.js"
 import { findItemTodayMark, sanitizeTodayMarks, todayMarkLine } from "../shared/today-marks.js"
 import { entryVersion, fail, todayKey, workSignature } from "./helpers.js"
 
@@ -47,6 +48,18 @@ export const viewMethods = {
     }
   },
 
+  // 同名患者靠标识区分：这次视图里每位患者的展示标识（编号；重名且没编号时退回档案尾号）。
+  // 每个列表方法各建一次，免得每张任务卡都把全档案翻一遍。
+  patientTags() {
+    return patientTagMap(this.state.patients)
+  },
+
+  // 给人看的患者名字：有标识时带在括号里。审计、撤销条、设备冲突提示都走这一份。
+  patientLabel(patient, tags = null) {
+    if (!patient) return ""
+    return patientTitle(patient.name, (tags || this.patientTags()).get(patient.id))
+  },
+
   templateList() {
     return this.state.templates.map((template) => ({
       id: template.id,
@@ -61,6 +74,7 @@ export const viewMethods = {
   patientList() {
     const lastDays = this.patientLastDays()
     const prevDays = this.patientLastDays(true)
+    const tags = this.patientTags()
     return [...this.state.patients]
       .map((patient) => {
         let lastSummary = ""
@@ -76,6 +90,9 @@ export const viewMethods = {
         return {
           id: patient.id,
           name: patient.name,
+          // 就诊编号原值 + 展示标识：新建同名患者时要拿已占用的编号来提示。
+          code: patientCodeOf(patient),
+          tag: tags.get(patient.id) || "",
           archived: Boolean(patient.archived),
           conditions: patient.conditions.map((condition) => ({
             id: condition.id,
@@ -151,8 +168,9 @@ export const viewMethods = {
 
   todayList(meId) {
     // 跳过「条目还在、病人没了」的孤儿，避免整间屋子 view() 打不开。
+    const tags = this.patientTags()
     return this.todayRecord()
-      .entries.map((entry) => this.entrySummary(entry, meId))
+      .entries.map((entry) => this.entrySummary(entry, meId, tags))
       .filter(Boolean)
   },
 
@@ -161,6 +179,7 @@ export const viewMethods = {
   myTasks(meId) {
     if (!meId) return []
     const solo = this.state.staff.length === 1
+    const tags = this.patientTags()
     const tasks = []
     let order = 0
     for (const entry of this.todayRecord().entries || []) {
@@ -190,6 +209,9 @@ export const viewMethods = {
           entryVersion: entryVersion(entry),
           patientId: patient.id,
           patientName: patient.name,
+          // 同名患者靠这两个字段区分：编号原值 + 展示标识（执行卡直接显示）。
+          patientCode: patientCodeOf(patient),
+          patientTag: tags.get(patient.id) || "",
           note: patient.note || "",
           order,
           targetId: item.targetId,
@@ -228,9 +250,10 @@ export const viewMethods = {
     return tasks
   },
 
-  entrySummary(entry, meId) {
+  entrySummary(entry, meId, knownTags = null) {
     const patient = this.state.patients.find((item) => item.id === entry.patientId)
     if (!patient) return null
+    const tags = knownTags || this.patientTags()
     const done = entry.items.filter((item) => item.done).length
     const marks = sanitizeTodayMarks(entry.todayMarks, this.authMode)
     // 单人治疗室所有活都是「我的」：档案带出来还没派工的项也能行内完成。
@@ -247,6 +270,8 @@ export const viewMethods = {
       id: entry.id,
       patientId: patient.id,
       patientName: patient.name,
+      patientCode: patientCodeOf(patient),
+      patientTag: tags.get(patient.id) || "",
       conditionIds: [...entry.conditionIds],
       conditionNames: entry.conditionIds.map((conditionId) => this.condition(patient, conditionId)?.name).filter(Boolean),
       doneCount: done,
@@ -281,6 +306,7 @@ export const viewMethods = {
   // 主治一眼看谁手里多少活：按人分桶，未派的单独一桶。
   todayByStaff() {
     const groups = new Map()
+    const tags = this.patientTags()
     const bucketOf = (assigneeId) => {
       const person = assigneeId ? this.state.staff.find((row) => row.id === assigneeId) : null
       const key = person?.id || "none"
@@ -301,6 +327,8 @@ export const viewMethods = {
         const row = bucket.patients.get(entry.patientId) || {
           entryId: entry.id,
           patientName: patient.name,
+          patientCode: patientCodeOf(patient),
+          patientTag: tags.get(patient.id) || "",
           note: patient.note || "",
           done: 0,
           total: 0,
@@ -356,6 +384,7 @@ export const viewMethods = {
     }
 
     let order = 0
+    const tags = this.patientTags()
     for (const entry of this.todayRecord().entries || []) {
       const patient = this.state.patients.find((item) => item.id === entry.patientId)
       if (!patient) continue
@@ -390,6 +419,8 @@ export const viewMethods = {
           itemId: item.id,
           patientId: patient.id,
           patientName: patient.name,
+          patientCode: patientCodeOf(patient),
+          patientTag: tags.get(patient.id) || "",
           assigneeId: item.assigneeId || null,
           assigneeName: assignee?.name || "",
           done: Boolean(item.done),
@@ -501,12 +532,15 @@ export const viewMethods = {
     const entry = this.entryById(entryId)
     const patient = this.patient(entry.patientId)
     const lastAssignee = this.state.staff.find((person) => person.id === patient.lastAssigneeId) || null
+    const tags = this.patientTags()
     return {
       ...this.view(deviceId),
       entry: {
         id: entry.id,
         patientId: patient.id,
         patientName: patient.name,
+        patientCode: patientCodeOf(patient),
+        patientTag: tags.get(patient.id) || "",
         archived: Boolean(patient.archived),
         note: patient.note || "",
         lastAssigneeId: lastAssignee?.id || null,

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { directionLabel, doseLabel, targetTitle, techniqueLabel } from "@shared/catalog.js"
+import { PATIENT_CODE_MAX, patientIdentityClash, patientIdentityMessage, patientTitle } from "@shared/patients.js"
 import { api } from "../api.js"
 import { matchesInitials } from "../pinyin.js"
 import "./today.css"
@@ -23,6 +24,8 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
   const [checked, setChecked] = useState([])
   const [extraOpen, setExtraOpen] = useState(false)
   const [conditionName, setConditionName] = useState("")
+  // 新病人的就诊编号：已有同名患者时必须填，服务端按同一条规则再校验一次。
+  const [patientCode, setPatientCode] = useState("")
   const busy = useRef(false)
   const inputRef = useRef(null)
 
@@ -38,7 +41,8 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
       .filter((patient) => !patient.archived || todayByPatient.has(patient.id))
       .map((patient) => ({ ...patient, inToday: todayByPatient.has(patient.id) }))
     const matched = list.filter((patient) =>
-      matchesInitials(query, patient.name) || patient.conditions.some((condition) => matchesInitials(query, condition.name)))
+      matchesInitials(query, patient.name) || matchesInitials(query, patient.code) ||
+      patient.conditions.some((condition) => matchesInitials(query, condition.name)))
     // 空白时只给最近来过的几位，不渲染完整长名单；搜不到再谈新建。
     const scoped = query.trim() ? matched : matched.slice(0, 6)
     return scoped.sort((left, right) => Number(right.inToday) - Number(left.inToday))
@@ -60,6 +64,7 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
     setSequential(null)
     setChecked([])
     setExtraOpen(false)
+    setPatientCode("")
     setError("")
   }
 
@@ -98,6 +103,14 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
   // 一旦设置了侧别、顺序或输入了口令，就必须走预览或明确提示，绝不静默忽略。
   const modifiers = Boolean(side) || sequential !== null || Boolean(text.trim()) || Boolean(preview)
 
+  // 患者名字给人看的写法：重名或填了编号的带标识（张伟（0012））。
+  const titleOf = (patient) => patientTitle(patient.name, patient.tag)
+  // 建档前按服务端同一条规则预检：能当场说清怎么改，不用等一个 400 再回来。
+  function identityError(patientName, code) {
+    const clash = patientIdentityClash(snap.patients || [], { name: patientName, code })
+    return clash ? patientIdentityMessage(clash, patientName, code) : ""
+  }
+
   function selectPatient(patient) {
     setSelectedId(patient.id)
     setNewName(null)
@@ -135,7 +148,7 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
     }
     run(async () => {
       const result = await api.repeatLastDay(patient.id)
-      done(result, `已安排${patient.name}（照上次）`)
+      done(result, `已安排${titleOf(patient)}（照上次）`)
     })
   }
 
@@ -146,7 +159,7 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
     }
     run(async () => {
       const result = await api.carryUnfinished(patient.id)
-      done(result, `已把${patient.name}昨天未完成接进今天`)
+      done(result, `已把${titleOf(patient)}昨天未完成接进今天`)
     })
   }
 
@@ -159,26 +172,37 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
     }
     run(async () => {
       const result = await api.addExisting(patient.id, ids)
-      done(result, `已把${ids.length}条病症加进${patient.name}的今天`)
+      done(result, `已把${ids.length}条病症加进${titleOf(patient)}的今天`)
     })
   }
 
   // 新病人从模板开始：姓名只输一次，选方案即建档入今天。
   function createFromTemplate(patientName, template) {
+    const problem = identityError(patientName, patientCode)
+    if (problem) {
+      setError(problem)
+      return
+    }
     run(async () => {
-      const result = await api.createPatientFromTemplate(patientName, template.id, side || undefined)
-      done(result, `已从「${template.name}」为${patientName}开单`)
+      const result = await api.createPatientFromTemplate(patientName, template.id, side || undefined, patientCode.trim() || undefined)
+      done(result, `已从「${template.name}」为${patientTitle(result.entry.patientName, result.entry.patientTag)}开单`)
     })
   }
 
   function createBlank(patientName) {
+    const problem = identityError(patientName, patientCode)
+    if (problem) {
+      setError(problem)
+      return
+    }
     run(async () => {
-      const result = await api.createPatient(patientName, conditionName.trim())
+      const result = await api.createPatient(patientName, conditionName.trim(), patientCode.trim() || undefined)
       // 空白开始需要进病人页定要治的地方，直接打开。
+      const title = patientTitle(result.entry.patientName, result.entry.patientTag)
       onAction({
-        text: `已建档${patientName}`,
+        text: `已建档${title}`,
         entryId: result.entry.id,
-        patientName,
+        patientName: title,
         undoToken: result.undoToken || null,
       })
       onSnap(result)
@@ -204,8 +228,8 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
         const result = await api.dispatchOrder({ ...input, token: preview.token })
         const count = result.entry.items.length
         done(result, selectedEntry
-          ? `已吩咐 ${count} 项（${selected.name}）`
-          : `已加入今日并吩咐 ${count} 项（${selected.name}）`)
+          ? `已吩咐 ${count} 项（${titleOf(selected)}）`
+          : `已加入今日并吩咐 ${count} 项（${titleOf(selected)}）`)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "未能保存")
@@ -219,11 +243,18 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
   if (hidden) return null
 
   const trimmed = query.trim()
-  const noMatch = Boolean(trimmed) && patients.length === 0 && !newName
+  // 同名也能新建：下一位用就诊编号区分（「新建」入口不再因为搜到同名档案而消失）。
+  const canCreate = Boolean(trimmed) && !newName
   const templates = snap.templates || []
   const unjoined = selected
     ? selected.conditions.filter((condition) => !(selectedEntry?.conditionIds || []).includes(condition.id))
     : []
+  // 已有的同名档案：新建时列出它们已占的编号，编号字段随之变成必填。
+  const namesakes = newName
+    ? (snap.patients || []).filter((patient) => patient.name === newName)
+    : []
+  const namesakeHint = namesakes.map((patient) => patient.code || "未填编号").join("、")
+  const existingNamesakes = (snap.patients || []).filter((patient) => patient.name === trimmed).length
 
   return createPortal(
     <div className="sheet-back" onClick={pending ? undefined : onClose} role="presentation">
@@ -244,7 +275,7 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
               className="today-search"
               type="search"
               aria-label="搜病人或输入新病人姓名"
-              placeholder="搜病人 / 输新名字，可输拼音首字母"
+              placeholder="搜病人 / 输新名字，可输编号或拼音首字母"
               autoFocus
               value={query}
               onChange={(event) => { setQuery(event.target.value); setError("") }}
@@ -252,16 +283,21 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
             <div className="today-command-patients">
               {patients.map((patient) => (
                 <button key={patient.id} type="button" className="row-btn today-command-patient" onClick={() => selectPatient(patient)}>
-                  <span><strong>{patient.name}</strong><span className="today-command-patient-conditions">{patient.conditions.map((condition) => condition.name).join("、")}</span></span>
+                  <span><strong>{titleOf(patient)}</strong><span className="today-command-patient-conditions">{patient.conditions.map((condition) => condition.name).join("、")}</span></span>
                   <span className="today-command-patient-state">{patient.inToday ? "已在今天" : "未加入今天"}</span>
                 </button>
               ))}
-              {noMatch ? (
-                <button type="button" className="row-btn today-command-patient is-new" onClick={() => { setNewName(trimmed); setQuery(""); setError("") }}>
-                  <span><strong>{`新建：${trimmed}`}</strong><span className="today-command-patient-conditions">新病人只输名字，选方案或进去点选</span></span>
+              {canCreate ? (
+                <button type="button" className="row-btn today-command-patient is-new" onClick={() => { setNewName(trimmed); setQuery(""); setPatientCode(""); setError("") }}>
+                  <span>
+                    <strong>{`新建：${trimmed}`}</strong>
+                    <span className="today-command-patient-conditions">
+                      {existingNamesakes ? `已有 ${existingNamesakes} 位同名患者：下一位用编号区分` : "新病人只输名字，选方案或进去点选"}
+                    </span>
+                  </span>
                 </button>
               ) : null}
-              {!patients.length && !noMatch ? <p className="muted">还没有病人档案，输入姓名即可新建。</p> : null}
+              {!patients.length && !canCreate ? <p className="muted">还没有病人档案，输入姓名即可新建。</p> : null}
             </div>
           </>
         ) : null}
@@ -280,6 +316,21 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
                 onChange={(event) => setConditionName(event.target.value)}
               />
             </label>
+            <label className="field">{namesakes.length ? "就诊编号（已有同名患者，必须填）" : "就诊编号（可选）"}
+              <input
+                value={patientCode}
+                maxLength={PATIENT_CODE_MAX}
+                autoComplete="off"
+                enterKeyHint="done"
+                aria-required={namesakes.length ? "true" : undefined}
+                placeholder={namesakes.length ? "填病历号或门诊号后几位，和已有的区分开" : "有同名患者时用来区分，如 0012"}
+                disabled={pending}
+                onChange={(event) => { setPatientCode(event.target.value); setError("") }}
+              />
+            </label>
+            {namesakes.length ? (
+              <p className="muted" role="status">{`已有叫${newName}的病人（${namesakeHint}）：请给这一位填一个不同的编号。`}</p>
+            ) : null}
             <div className="command-shortcuts">
               {templates.map((template) => (
                 <button key={template.id} type="button" className="secondary" disabled={pending} onClick={() => createFromTemplate(newName, template)}>{`从「${template.shortName || template.name}」开始`}</button>
@@ -297,7 +348,7 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
         {selected ? (
           <form onSubmit={submit}>
             <div className="today-command-selected">
-              <strong>{selected.name}</strong>
+              <strong>{titleOf(selected)}</strong>
               <span className="muted">{selectedEntry ? `已在今天 ${selectedEntry.doneCount}/${selectedEntry.total}` : "未加入今天"}</span>
               <button type="button" className="secondary" disabled={pending} onClick={switchPatient}>换病人</button>
             </div>

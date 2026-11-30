@@ -3,6 +3,7 @@ import { AccessibleSheet } from "../components/AccessibleSheet.jsx"
 import { api } from "../api.js"
 import { TARGETS, allowsWork, targetById } from "@shared/catalog.js"
 import { CHIEF_SITES, DEFAULT_PAIRINGS } from "@shared/pairings.js"
+import { patientTitle } from "@shared/patients.js"
 import { matchesInitials } from "../pinyin.js"
 import { PairingChips } from "../PairingChips.jsx"
 import { CloudBackups } from "./CloudBackups.jsx"
@@ -373,7 +374,7 @@ export function SettingsSheet({ snap, pending, error, run, onClose, onRefresh })
                     <div className="patient-list">
                       {archivedPatients.map((patient) => (
                         <div key={patient.id} className="row-btn patient-row today-template-row">
-                          <span className="patient-name">{patient.name}</span>
+                          <span className="patient-name">{patientTitle(patient.name, patient.tag)}</span>
                           <button
                             type="button"
                             className="today-gear"

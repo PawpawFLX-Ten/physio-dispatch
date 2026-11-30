@@ -1,5 +1,7 @@
 // 病症模板：存一套手法、一键套用。
 import { assertExpectedVersion, entryVersion, fail, id } from "./helpers.js"
+import { normalizePatientCode } from "../shared/patients.js"
+import { assertPatientIdentity } from "./entries.js"
 import { instructionFields, remapPlanSide } from "../shared/workflow.js"
 
 
@@ -88,17 +90,22 @@ export const templateMethods = {
     }
   },
 
-  createPatientFromTemplate({ deviceId, name, templateId, side }) {
+  createPatientFromTemplate({ deviceId, name, templateId, side, code }) {
     this.requireStaff(deviceId)
     const template = this.templateById(templateId)
     if (!template) fail(404, "找不到这个模板")
     if (!name?.trim()) fail(400, "请填写病人姓名")
+    // 和新建病人同一套同名规则：编号可留空，已有同名患者时必须填且不能重复。
+    const patientName = name.trim()
+    const patientCode = normalizePatientCode(code)
     // 和新建病人一样的短窗口幂等：超时重试、双击不再建第二个同名病人。
-    const contentKey = `template|${name.trim()}|${templateId}|${side || ""}`
+    const contentKey = `template|${patientName}|${patientCode}|${templateId}|${side || ""}`
     const recent = this.recentCreateHit(deviceId, contentKey)
     if (recent) return this.entryView(deviceId, recent)
+    assertPatientIdentity(this, patientName, patientCode)
     const condition = this.conditionFromTemplate(template, side)
-    const patient = { id: id(), name: name.trim(), conditions: [condition] }
+    const patient = { id: id(), name: patientName, conditions: [condition] }
+    if (patientCode) patient.code = patientCode
     this.state.patients.push(patient)
     const entry = this.makeEntry(patient, [condition.id], condition.id)
     this.day().entries.push(entry)
@@ -107,9 +114,11 @@ export const templateMethods = {
     // 模板批量套用带短时撤销：档案没被动过就连人一起撤，动过则拒绝自动撤销。
     const undoToken = this.registerUndo(deviceId, {
       kind: "drop", entryId: entry.id, expectedVersion: entry.version, patientId: patient.id,
-      label: `从模板建档 ${patient.name}`,
+      label: `从模板建档 ${this.patientLabel(patient)}`,
     })
-    this.audit(deviceId, "从模板建档", { 病人: patient.name, 模板: template.name })
+    this.audit(deviceId, "从模板建档", {
+      病人: this.patientLabel(patient), ...(patientCode ? { 编号: patientCode } : {}), 模板: template.name,
+    })
     return { ...this.entryView(deviceId, entry.id), undoToken }
   },
 
@@ -151,7 +160,7 @@ export const templateMethods = {
     })
     // mode=condition 时新建的病症档案也一起撤掉。
     if (mode !== "today") this.undoOps.get(deviceId).removedConditionId = condition.id
-    this.audit(deviceId, "模板加入今天", { 病人: patient.name, 模板: template.name })
+    this.audit(deviceId, "模板加入今天", { 病人: this.patientLabel(patient), 模板: template.name })
     return { ...result, undoToken }
   },
 }

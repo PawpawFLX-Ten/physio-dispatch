@@ -25,5 +25,7 @@ export function itemSnapshot(item) {
     done: Boolean(item.done),
     completedBy: item.completedBy || null,
     completedAt: item.completedAt || null,
+    problem: item.problem || "",
+    problemBy: item.problemBy || null,
   }
 }

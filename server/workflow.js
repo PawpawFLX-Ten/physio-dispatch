@@ -19,7 +19,8 @@ export const workflowMethods = {
       for (const other of this.todayRecord().entries) {
         const occupied = other.items.find((row) => row.id !== item.id && !row.done && row.startedAt && row.equipmentUnitId === item.equipmentUnitId)
         if (occupied) {
-          const name = this.state.patients.find((patient) => patient.id === other.patientId)?.name || "其他患者"
+          // 点名是谁在用：同名患者带上编号，才知道该去找哪一位。
+          const name = this.patientLabel(this.state.patients.find((patient) => patient.id === other.patientId)) || "其他患者"
           return { state: "waiting_equipment", canExecute: false, reason: `等设备：${equipmentUnitName(item.equipmentUnitId)}正在被${name}使用，请先结束` }
         }
       }

@@ -120,9 +120,10 @@ export const api = {
   session: () => request(withDevice("/api/session")),
   setup: (staffName) => request("/api/setup", { method: "POST", body: { staffName } }),
   claim: (body) => request("/api/claim", { method: "POST", body }),
-  createPatient: (name, conditionName) => request("/api/patients", { method: "POST", body: { name, conditionName } }),
-  createPatientFromTemplate: (name, templateId, side) =>
-    request("/api/patients/from-template", { method: "POST", body: { name, templateId, side } }),
+  // code 是就诊编号：同名患者靠它区分，可留空（已有同名时服务端会要求填）。
+  createPatient: (name, conditionName, code) => request("/api/patients", { method: "POST", body: { name, conditionName, code } }),
+  createPatientFromTemplate: (name, templateId, side, code) =>
+    request("/api/patients/from-template", { method: "POST", body: { name, templateId, side, code } }),
   saveTemplateFromEntry: (entryId, conditionId, name, shortName) =>
     request("/api/templates", { method: "POST", body: { entryId, conditionId, name, shortName } }),
   // DELETE 也把 deviceId 放进 query：个别代理会剥掉 DELETE 的 body。
@@ -145,8 +146,9 @@ export const api = {
     }),
   setPatientNote: (patientId, note) =>
     request(`/api/patients/${patientId}/note`, { method: "POST", body: { note } }),
-  renamePatient: (patientId, name) =>
-    request(`/api/patients/${patientId}/rename`, { method: "POST", body: { name } }),
+  // 改姓名时一并提交编号；不传 code 表示保持原编号，传空串表示清掉。
+  renamePatient: (patientId, name, code) =>
+    request(`/api/patients/${patientId}/rename`, { method: "POST", body: { name, ...(code === undefined ? {} : { code }) } }),
   setPatientArchived: (patientId, archived) =>
     request(`/api/patients/${patientId}/archive`, { method: "POST", body: { archived } }),
   deleteCondition: (patientId, conditionId) =>

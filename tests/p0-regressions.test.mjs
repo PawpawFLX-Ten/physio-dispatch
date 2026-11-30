@@ -187,9 +187,11 @@ test("新建病人短窗口内容幂等：超时重试不建第二个同名", (t
   const again = store.createPatient({ deviceId: "doc", name: "王阿姨", conditionName: "膝" })
   assert.equal(again.entry.id, first.entry.id)
   assert.equal(store.state.patients.filter((person) => person.name === "王阿姨").length, 1)
-  // 内容变了就是新意图，照常新建。
-  const other = store.createPatient({ deviceId: "doc", name: "王阿姨", conditionName: "肩" })
+  // 内容变了就是新意图，照常新建；同名患者按规则带上编号才算另一位，重复提交同样只建一条。
+  const other = store.createPatient({ deviceId: "doc", name: "王阿姨", conditionName: "肩", code: "002" })
+  const otherAgain = store.createPatient({ deviceId: "doc", name: "王阿姨", conditionName: "肩", code: "002" })
   assert.notEqual(other.entry.id, first.entry.id)
+  assert.equal(otherAgain.entry.id, other.entry.id)
   assert.equal(store.state.patients.filter((person) => person.name === "王阿姨").length, 2)
   // 模板建档同样幂等。
   const saved = store.saveTemplateFromEntry({ deviceId: "doc", entryId, conditionId: null, name: "膝套" })

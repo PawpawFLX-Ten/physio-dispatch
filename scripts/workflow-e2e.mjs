@@ -76,7 +76,7 @@ try {
     return page
   }
   async function request(route, body = {}, method = "POST") {
-    const response = await fetch(`${base}${route}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, deviceId: "doc" }) })
+    const response = await fetch(`${base}${route}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ deviceId: "doc", ...body }) })
     const data = await response.json()
     if (!response.ok) throw new Error(JSON.stringify(data))
     return data
@@ -86,7 +86,7 @@ try {
   async function command(page, name, text) {
     await page.getByRole("button", { name: "安排", exact: true }).click()
     // 面板保留草稿：上次选过的患者、口令和预览重开时都还在。
-    const row = page.locator(".today-command-patient").filter({ hasText: name })
+    const row = page.locator(".today-command-patient:not(.is-new)").filter({ hasText: name })
     if (await row.count()) await row.click()
     else await page.getByRole("button", { name: "换病人", exact: true }).waitFor()
     await page.getByRole("textbox", { name: "输入吩咐" }).fill(text)
@@ -153,7 +153,7 @@ try {
   await doc.getByRole("heading", { name: "今日单", exact: true }).waitFor()
 
   await doc.getByRole("button", { name: "安排", exact: true }).click()
-  await doc.locator(".today-command-patient").filter({ hasText: "模板测试患者" }).click()
+  await doc.locator(".today-command-patient:not(.is-new)").filter({ hasText: "模板测试患者" }).click()
   await doc.getByRole("button", { name: "A方案", exact: true }).click()
   await doc.getByLabel("整套侧别").selectOption("right")
   await doc.getByRole("button", { name: "预览安排", exact: true }).click()
@@ -165,6 +165,62 @@ try {
   if (templateEntry.items.some((item) => item.side !== "right")) throw new Error("整套换侧失败")
   if (clinic().patients.find((patient) => patient.id === templated.patientId).conditions.length !== 1) throw new Error("套方案新增了病症")
   console.log("4 方案简称、整套换侧、操作说明继承且不增加诊断：通过")
+
+  // 本机 SSE 事件会被过滤：在病人页撤销必须主动同步独立的 entry 状态。
+  await doc.locator(".today-last-action").getByRole("button", { name: "打开", exact: true }).click()
+  await doc.locator(".patient-items").waitFor()
+  await doc.locator(".today-last-action").getByRole("button", { name: "撤销", exact: true }).click()
+  await doc.getByRole("heading", { name: "今日单", exact: true }).waitFor()
+  if (todays().some((entry) => entry.patientId === templated.patientId)) throw new Error("病人页撤销新建单后仍在今天")
+  await command(doc, "模板测试患者", "套用A方案")
+  await doc.getByRole("button", { name: "确认派发", exact: true }).click()
+  await doc.locator(".today-command-sheet").waitFor({ state: "detached" })
+  await command(doc, "模板测试患者", "第二项改成7分钟")
+  await doc.getByRole("button", { name: "确认派发", exact: true }).click()
+  await doc.locator(".today-command-sheet").waitFor({ state: "detached" })
+  await doc.locator(".today-last-action").getByRole("button", { name: "打开", exact: true }).click()
+  await doc.locator(".patient-meta").filter({ hasText: "7 分钟" }).waitFor()
+  await doc.locator(".today-last-action").getByRole("button", { name: "撤销", exact: true }).click()
+  await doc.waitForFunction(() => ![...document.querySelectorAll(".patient-meta")].some((node) => node.textContent.includes("7 分钟")))
+  const restoredEntry = todays().find((entry) => entry.patientId === templated.patientId)
+  if (restoredEntry.items[1].dose.minutes !== 8) throw new Error("撤销后没有恢复原剂量")
+  console.log("4b 病人页撤销新单会返回，撤销修改会立即显示恢复后的内容：通过")
+
+  // 第一次 DELETE 送达前另一台改变项目；自动重试后撤销必须恢复新剂量和新暂停状态。
+  const deletedId = restoredEntry.items[0].id
+  let deletes = 0
+  const deleteRoute = `**/api/entries/${restoredEntry.id}/items/${deletedId}?*`
+  await doc.route(deleteRoute, async (route) => {
+    if (route.request().method() === "DELETE" && deletes++ === 0) {
+      await request(`/api/entries/${restoredEntry.id}/items/${deletedId}`, {
+        deviceId: "aide", patch: { dose: { minutes: 12 }, problem: "请确认最新体位" },
+      }, "PATCH")
+    }
+    await route.continue()
+  })
+  const tuck = doc.getByRole("button", { name: "收起人体", exact: true })
+  if (await tuck.isVisible()) await tuck.click()
+  const row = doc.locator(`[data-item="${deletedId}"] .patient-row-copy`)
+  await row.scrollIntoViewIfNeeded()
+  const box = await row.boundingBox()
+  const touch = await doc.context().newCDPSession(doc)
+  const x = box.x + box.width - 20
+  const y = box.y + Math.min(box.height / 2, 24)
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+  for (const dx of [30, 70, 110, 150]) {
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - dx, y }] })
+  }
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+  await touch.detach()
+  await doc.locator(".patient-undo-btn").click()
+  await doc.locator(".patient-meta").filter({ hasText: "12 分钟" }).waitFor()
+  if (deletes !== 2) throw new Error(`没有经历旧版本冲突和自动重试：${deletes}`)
+  const restoredItem = todays().find((entry) => entry.patientId === templated.patientId).items[0]
+  if (restoredItem.dose.minutes !== 12 || restoredItem.problem !== "请确认最新体位") throw new Error("撤销复活了冲突前的旧项目")
+  await doc.unroute(deleteRoute)
+  await doc.getByRole("button", { name: "返回", exact: true }).click()
+  await doc.getByRole("heading", { name: "今日单", exact: true }).waitFor()
+  console.log("4c 触屏左滑、并发删除重试、撤销保留最新剂量与暂停反馈：通过")
 
   await command(doc, "复用测试患者", "腘绳肌超声脉冲模式8分钟")
   if (!(await doc.getByRole("button", { name: "确认派发", exact: true }).isDisabled())) throw new Error("未知参数竟可派发")
@@ -178,6 +234,118 @@ try {
   if (buttonHeight < 44 || buttonHeight > 80) throw new Error(`执行按钮高度不适合手机：${buttonHeight}`)
   if (errors.length) throw new Error(errors.join("\n"))
   console.log("5 歧义阻断、390px 浅深色、无页面异常：通过")
+
+  // 同名患者：安排里输入已有名字仍能新建，下一位用编号区分；不填或填重的当场拦住。
+  const arrangeSearch = doc.getByRole("searchbox", { name: "搜病人或输入新病人姓名" })
+  const newButton = doc.locator(".today-command-patient.is-new")
+  const blankStart = doc.getByRole("button", { name: "空白开始，进去点选", exact: true })
+  async function backToToday(page) {
+    await page.getByRole("button", { name: "返回", exact: true }).click()
+    if (await page.getByRole("button", { name: "留在今天", exact: true }).isVisible()) await page.getByRole("button", { name: "留在今天", exact: true }).click()
+    await page.getByRole("heading", { name: "今日单", exact: true }).waitFor()
+  }
+  async function searchPatients(name) {
+    await doc.getByRole("button", { name: "安排", exact: true }).click()
+    await doc.locator(".today-command-sheet").waitFor()
+    // 面板常驻：上一步可能停在选中的病人上，先换人回到搜索。
+    const change = doc.getByRole("button", { name: "换病人", exact: true })
+    if (await change.isVisible()) await change.click()
+    await arrangeSearch.fill(name)
+  }
+  const zhouOf = (code) => clinic().patients.find((patient) => patient.name === "周杰" && patient.code === code)
+  await searchPatients("周杰")
+  if ((await newButton.textContent()).includes("已有")) throw new Error("没有同名患者却提示同名")
+  await newButton.click()
+  if (await doc.getByLabel("就诊编号").getAttribute("aria-required")) throw new Error("不重名时编号不该是必填")
+  await doc.getByLabel("就诊编号").fill("0001")
+  await blankStart.click()
+  await doc.getByRole("heading", { name: "周杰（0001）", exact: true }).waitFor()
+  await backToToday(doc)
+  await searchPatients("周杰")
+  if (!(await newButton.textContent()).includes("已有 1 位同名患者")) throw new Error("同名时没有新建入口或提示")
+  await doc.locator(".today-command-patient:not(.is-new)").filter({ hasText: "周杰（0001）" }).waitFor()
+  await doc.screenshot({ path: path.join(dir, "same-name-search.png"), fullPage: true })
+  await newButton.click()
+  const codeField = doc.getByLabel("就诊编号")
+  if ((await codeField.getAttribute("aria-required")) !== "true") throw new Error("同名时编号必须是必填")
+  await blankStart.click()
+  await doc.getByRole("alert").filter({ hasText: "请填写编号区分" }).waitFor()
+  await codeField.fill("0001")
+  await blankStart.click()
+  await doc.getByRole("alert").filter({ hasText: "已有编号 0001 的周杰" }).waitFor()
+  if (clinic().patients.filter((patient) => patient.name === "周杰").length !== 1) throw new Error("被拒绝的建档落了库")
+  // 320px 窄屏：同名提示、必填说明和报错同时出现，面板不能横向溢出。
+  await doc.screenshot({ path: path.join(dir, "same-name-required.png"), fullPage: true })
+  await doc.setViewportSize({ width: 320, height: 568 })
+  const arrangeOverflow = await doc.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+  const sheetOverflow = await doc.locator(".today-command-sheet").evaluate((node) => node.scrollWidth > node.clientWidth + 1)
+  await doc.screenshot({ path: path.join(dir, "same-name-required-320.png"), fullPage: true })
+  await doc.setViewportSize({ width: 390, height: 844 })
+  if (arrangeOverflow || sheetOverflow) throw new Error(`320px 安排面板横向溢出：页面 ${arrangeOverflow}，面板 ${sheetOverflow}`)
+  await codeField.fill("0002")
+  await blankStart.click()
+  await doc.getByRole("heading", { name: "周杰（0002）", exact: true }).waitFor()
+  if (!zhouOf("0001") || !zhouOf("0002") || zhouOf("0001").id === zhouOf("0002").id) throw new Error("同名患者没有按编号分开建档")
+  console.log("6a 同名可新建、不填或填重编号当场拦住、两位各自成档：通过")
+
+  // 按编号搜得到人，且不会串到同名的另一位；今日单两行都带编号。
+  await backToToday(doc)
+  await searchPatients("0002")
+  await doc.locator(".today-command-patient:not(.is-new)").filter({ hasText: "周杰（0002）" }).waitFor()
+  if (await doc.locator(".today-command-patient:not(.is-new)").filter({ hasText: "周杰（0001）" }).count()) throw new Error("按编号搜索串到了同名的另一位")
+  await doc.getByRole("button", { name: "收起", exact: true }).click()
+  await doc.locator(".today-row").filter({ hasText: "周杰（0001）" }).waitFor()
+  await doc.locator(".today-row").filter({ hasText: "周杰（0002）" }).waitFor()
+  console.log("6b 按编号搜索只命中本人、今日单两行都带编号：通过")
+
+  // 两位各派一项给小李：任务卡上名字相同、编号不同；完成一位不影响另一位。
+  const zhouItems = []
+  for (const code of ["0001", "0002"]) {
+    const route = `/api/entries/${todays().find((row) => row.patientId === zhouOf(code).id).id}`
+    await request(`${route}/chief`, { targetId: "knee", side: "left" })
+    zhouItems.push((await request(`${route}/items`, { targetId: "quad", side: "left", assigneeId: aide.id })).entry.items[0].id)
+  }
+  await aidePage.getByRole("tab", { name: /我的任务/ }).click()
+  const firstCard = aidePage.locator(`[data-item="${zhouItems[0]}"]`)
+  const secondCard = aidePage.locator(`[data-item="${zhouItems[1]}"]`)
+  await firstCard.filter({ hasText: "周杰（0001）" }).waitFor()
+  await secondCard.filter({ hasText: "周杰（0002）" }).waitFor()
+  await aidePage.screenshot({ path: path.join(dir, "same-name-tasks.png"), fullPage: true })
+  // 后续任务默认压成摘要行：点开再看完整执行卡。
+  if (await aidePage.locator(`.today-my-later[data-item="${zhouItems[0]}"]`).count()) await firstCard.click()
+  await aidePage.locator(`.execution-card[data-item="${zhouItems[0]}"]`).getByRole("heading", { name: "周杰（0001）", exact: true }).waitFor()
+  await aidePage.locator(`.execution-card[data-item="${zhouItems[0]}"]`).getByRole("button", { name: "完成并下一步", exact: true }).click()
+  await aidePage.locator(`[data-item="${zhouItems[0]}"]`).waitFor({ state: "detached" })
+  await secondCard.filter({ hasText: "周杰（0002）" }).waitFor()
+  const afterDone = todays().flatMap((row) => row.items)
+  if (!afterDone.find((item) => item.id === zhouItems[0]).done) throw new Error("完成没有落库")
+  if (afterDone.find((item) => item.id === zhouItems[1]).done) throw new Error("完成一位同名患者影响了另一位")
+  console.log("6c 任务卡按编号区分、完成一位不影响另一位：通过")
+
+  // 改名表单能补编号：改成已有名字时先拦住，填上编号就放行。
+  await doc.locator(".today-row").filter({ hasText: "模板测试患者" }).click()
+  await doc.getByRole("heading", { name: "模板测试患者", exact: true }).waitFor()
+  // 这位有暂停项：点行会按「待处理直达」先打开项目卡，先把卡收起。
+  const closeCard = doc.getByRole("button", { name: "收起", exact: true })
+  if (await closeCard.isVisible()) await closeCard.click()
+  await doc.getByRole("button", { name: "更多", exact: true }).click()
+  await doc.getByRole("button", { name: "改姓名", exact: true }).click()
+  const renameName = doc.getByLabel("姓名", { exact: true })
+  const renameCode = doc.getByLabel("就诊编号")
+  if ((await renameCode.inputValue()) !== "") throw new Error("没编号的档案改姓名时编号应预填为空")
+  await renameName.fill("周杰")
+  await doc.getByText("已有叫周杰的病人；如果是另一位同名患者，请填写编号区分", { exact: true }).waitFor()
+  if (!(await doc.getByRole("button", { name: "存下", exact: true }).isDisabled())) throw new Error("同名撞车时还能存")
+  await renameCode.fill("0003")
+  await doc.getByRole("button", { name: "存下", exact: true }).click()
+  await doc.getByRole("heading", { name: "周杰（0003）", exact: true }).waitFor()
+  if (zhouOf("0003")?.id !== templated.patientId) throw new Error("改名没有落到原来那份档案上")
+  await doc.getByRole("button", { name: "更多", exact: true }).click()
+  await doc.getByRole("button", { name: "改姓名", exact: true }).click()
+  if ((await doc.getByLabel("就诊编号").inputValue()) !== "0003") throw new Error("重开改姓名没有带出已存的编号")
+  await doc.screenshot({ path: path.join(dir, "same-name-rename.png"), fullPage: true })
+  console.log("6d 改名表单带出编号、同名撞车拦住、补编号后放行：通过")
+  if (errors.length) throw new Error(errors.join("\n"))
   console.log(`WORKFLOW_E2E_OK（临时截图：${dir}）`)
 } finally {
   await browser?.close()

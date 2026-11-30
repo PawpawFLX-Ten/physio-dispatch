@@ -119,7 +119,12 @@ app.post(
 app.post("/api/entries/:id/items/restore", asyncRoute((req) => store.restoreItem({ ...req.body, entryId: req.params.id })))
 app.patch("/api/entries/:id/items/:itemId", asyncRoute((req) => store.patchItem({ ...req.body, entryId: req.params.id, itemId: req.params.itemId })))
 app.post("/api/entries/:id/today-mark", asyncRoute((req) => store.setTodayMark({ ...req.body, entryId: req.params.id })))
-app.delete("/api/entries/:id/items/:itemId", asyncRoute((req) => store.removeItem({ deviceId: req.body?.deviceId || req.query?.deviceId, entryId: req.params.id, itemId: req.params.itemId })))
+app.delete("/api/entries/:id/items/:itemId", asyncRoute((req) => store.removeItem({
+  deviceId: req.body?.deviceId || req.query?.deviceId,
+  entryId: req.params.id,
+  itemId: req.params.itemId,
+  expectedVersion: req.body?.expectedVersion,
+})))
 app.post("/api/entries/:id/reorder", asyncRoute((req) => store.reorder({ ...req.body, entryId: req.params.id })))
 app.post("/api/entries/:id/assign-all", asyncRoute((req) => store.assignAll({ ...req.body, entryId: req.params.id })))
 app.post("/api/entries/:id/include", asyncRoute((req) => store.includeCondition({ ...req.body, entryId: req.params.id })))

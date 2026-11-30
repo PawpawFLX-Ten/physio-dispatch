@@ -19,8 +19,15 @@ import {
   sanitizeEquipmentParameters,
 } from "../shared/equipment.js"
 import { parseTodayMark, sanitizeTodayMarks, todayMarkKey } from "../shared/today-marks.js"
+import { normalizePatientCode, patientCodeOf, patientIdentityClash, patientIdentityMessage } from "../shared/patients.js"
 import { assertExpectedVersion, bumpEntryVersion, entryVersion, fail, id, normalizeSide, todayKey } from "./helpers.js"
 import { instructionFields } from "../shared/workflow.js"
+
+// 同名患者必须是另一个人：姓名+编号相同（或都没编号）的两条档案现场没法核对，不建也不改成这样。
+export function assertPatientIdentity(store, name, code, exceptId = null) {
+  const clash = patientIdentityClash(store.state.patients, { name, code, exceptId })
+  if (clash) fail(400, patientIdentityMessage(clash, name, code))
+}
 
 // 下手项的部位必须真实存在；纯 site 仍只能作为主诉，kind=both 的区域可做设备/区域级下手项。
 // 点选、说一句、撤销插回三条路共用同一句报错。
@@ -383,14 +390,18 @@ export const entryMethods = {
     this.recentCreates.set(`${deviceId}|${key}`, { at: Date.now(), entryId })
   },
 
-  createPatient({ deviceId, name, conditionName }) {
+  createPatient({ deviceId, name, conditionName, code }) {
     this.requireStaff(deviceId)
     // 新病人只需姓名：病症名可留空（占位「新病症」），定了要治的地方后自动改成可读名字。
     if (!name?.trim()) fail(400, "请填写病人姓名")
+    const patientName = name.trim()
+    // 就诊编号可留空；已经有同名患者时必须填，且不能和同名的档案重复。
+    const patientCode = normalizePatientCode(code)
     const firstConditionName = conditionName?.trim() || "新病症"
-    const contentKey = `patient|${name.trim()}|${firstConditionName}`
+    const contentKey = `patient|${patientName}|${patientCode}|${firstConditionName}`
     const recent = this.recentCreateHit(deviceId, contentKey)
     if (recent) return this.entryView(deviceId, recent)
+    assertPatientIdentity(this, patientName, patientCode)
     const condition = {
       id: id(),
       name: firstConditionName,
@@ -399,13 +410,16 @@ export const entryMethods = {
       fresh: true,
       items: [],
     }
-    const patient = { id: id(), name: name.trim(), conditions: [condition] }
+    const patient = { id: id(), name: patientName, conditions: [condition] }
+    if (patientCode) patient.code = patientCode
     this.state.patients.push(patient)
     const entry = this.makeEntry(patient, [condition.id], condition.id)
     this.day().entries.push(entry)
     this.save()
     this.rememberCreate(deviceId, contentKey, entry.id)
-    this.audit(deviceId, "新建病人", { 病人: patient.name, 病症: condition.name })
+    this.audit(deviceId, "新建病人", {
+      病人: this.patientLabel(patient), ...(patientCode ? { 编号: patientCode } : {}), 病症: condition.name,
+    })
     return this.entryView(deviceId, entry.id)
   },
 
@@ -419,7 +433,7 @@ export const entryMethods = {
           this.attachCondition(existing, patient, conditionId)
         }
         this.save()
-        this.audit(deviceId, "病人加入今天", { 病人: patient.name, 加病症: conditionIds.length })
+        this.audit(deviceId, "病人加入今天", { 病人: this.patientLabel(patient), 加病症: conditionIds.length })
       }
       return this.entryView(deviceId, existing.id)
     }
@@ -431,7 +445,7 @@ export const entryMethods = {
     const entry = this.makeEntry(patient, ids, ids[ids.length - 1])
     this.day().entries.push(entry)
     this.save()
-    this.audit(deviceId, "病人加入今天", { 病人: patient.name })
+    this.audit(deviceId, "病人加入今天", { 病人: this.patientLabel(patient) })
     return this.entryView(deviceId, entry.id)
   },
 
@@ -479,9 +493,9 @@ export const entryMethods = {
     this.save()
     // 照旧是直接完成的整单操作：带版本保护的短时撤销代替事前确认框。
     const undoToken = this.registerUndo(deviceId, {
-      kind: "drop", entryId: entry.id, expectedVersion: entry.version, label: `照上次安排 ${patient.name}`,
+      kind: "drop", entryId: entry.id, expectedVersion: entry.version, label: `照上次安排 ${this.patientLabel(patient)}`,
     })
-    this.audit(deviceId, "照上次的单", { 病人: patient.name, 上次: prevDay })
+    this.audit(deviceId, "照上次的单", { 病人: this.patientLabel(patient), 上次: prevDay })
     return { ...this.entryView(deviceId, entry.id), undoToken }
   },
 
@@ -544,9 +558,9 @@ export const entryMethods = {
     this.day().entries.push(entry)
     this.save()
     const undoToken = this.registerUndo(deviceId, {
-      kind: "drop", entryId: entry.id, expectedVersion: entry.version, label: `接昨天未完成 ${patient.name}`,
+      kind: "drop", entryId: entry.id, expectedVersion: entry.version, label: `接昨天未完成 ${this.patientLabel(patient)}`,
     })
-    this.audit(deviceId, "接昨天未完成", { 病人: patient.name, 上次: prevDay, 项数: open.length })
+    this.audit(deviceId, "接昨天未完成", { 病人: this.patientLabel(patient), 上次: prevDay, 项数: open.length })
     return { ...this.entryView(deviceId, entry.id), undoToken }
   },
 
@@ -630,22 +644,28 @@ export const entryMethods = {
     if ((patient.note || "") === next) return this.view(deviceId)
     patient.note = next
     this.save()
-    this.audit(deviceId, "改备注", { 病人: patient.name })
+    this.audit(deviceId, "改备注", { 病人: this.patientLabel(patient) })
     return this.view(deviceId)
   },
 
-  renamePatient({ deviceId, patientId, name }) {
+  // 改姓名，也可一并补填或改就诊编号。同名不再一律拒绝：姓名+编号能区分开就是另一位患者；
+  // 没带 code 的旧客户端保持原编号不动，传空串/null 则清掉编号（清完不能和别人撞上）。
+  renamePatient({ deviceId, patientId, name, code }) {
     this.requireStaff(deviceId)
     const trimmed = String(name || "").trim()
     if (!trimmed) fail(400, "请填写病人姓名")
     const patient = this.patient(patientId)
-    if (patient.name === trimmed) return this.view(deviceId)
-    const clash = this.state.patients.find((row) => row.id !== patientId && row.name === trimmed)
-    if (clash) fail(400, `已有叫${trimmed}的病人`)
-    const before = patient.name
+    const nextCode = code === undefined ? patientCodeOf(patient) : normalizePatientCode(code)
+    if (patient.name === trimmed && patientCodeOf(patient) === nextCode) return this.view(deviceId)
+    assertPatientIdentity(this, trimmed, nextCode, patient.id)
+    const before = this.patientLabel(patient)
     patient.name = trimmed
+    if (nextCode) patient.code = nextCode
+    else delete patient.code
     this.save()
-    this.audit(deviceId, "改姓名", { 原名: before, 新名: trimmed })
+    this.audit(deviceId, "改姓名", {
+      原名: before, 新名: this.patientLabel(patient), ...(nextCode ? { 编号: nextCode } : {}),
+    })
     return this.view(deviceId)
   },
 
@@ -654,7 +674,7 @@ export const entryMethods = {
     const patient = this.patient(patientId)
     patient.archived = Boolean(archived)
     this.save()
-    this.audit(deviceId, patient.archived ? "归档病人" : "恢复病人", { 病人: patient.name })
+    this.audit(deviceId, patient.archived ? "归档病人" : "恢复病人", { 病人: this.patientLabel(patient) })
     return this.view(deviceId)
   },
 
@@ -678,7 +698,7 @@ export const entryMethods = {
     }
     patient.conditions = patient.conditions.filter((row) => row.id !== conditionId)
     this.save()
-    this.audit(deviceId, "删除病症", { 病人: patient.name, 病症: condition.name })
+    this.audit(deviceId, "删除病症", { 病人: this.patientLabel(patient), 病症: condition.name })
     return this.view(deviceId)
   },
 
@@ -740,7 +760,7 @@ export const entryMethods = {
     entry.focusConditionId = condition.id
     bumpEntryVersion(entry)
     this.save()
-    this.audit(deviceId, "新增病症", { 病人: patient.name, 病症: condition.name })
+    this.audit(deviceId, "新增病症", { 病人: this.patientLabel(patient), 病症: condition.name })
     return this.entryView(deviceId, entry.id)
   },
 
@@ -1036,7 +1056,8 @@ export const entryMethods = {
           const conflict = activeEquipmentConflict(this, candidate.equipmentUnitId, item.id)
           if (conflict) {
             const unitName = equipmentUnitById(candidate.equipmentUnitId)?.name || candidate.equipmentUnitId
-            const patientName = conflict.patient?.name || "其他病人"
+            // 点名是谁在用：同名患者要带上编号，才知道该去找哪一位。
+            const patientName = this.patientLabel(conflict.patient) || "其他病人"
             fail(409, `${unitName}正在被${patientName}使用，请先结束`)
           }
         }
@@ -1207,6 +1228,8 @@ export const entryMethods = {
       done: Boolean(item.done),
       completedBy: typeof item.completedBy === "string" ? item.completedBy : null,
       completedAt: item.done && typeof item.completedAt === "string" ? item.completedAt : null,
+      problem: typeof item.problem === "string" ? item.problem.trim().slice(0, 500) : "",
+      problemBy: this.state.staff.some((person) => person.id === item.problemBy) ? item.problemBy : null,
       // 撤销不恢复旧锁：被删时若还在使用，插回后必须重新确认机台空闲再开始。
       startedAt: null,
       startedBy: null,
@@ -1320,8 +1343,7 @@ export const entryMethods = {
     if (!entry) fail(404, "今天没有这张单")
     if (entry.items.some((item) => item.startedAt)) fail(409, "设备仍在使用，请先结束使用再拿掉今日单")
     // 病人可能已经不在档案里（孤儿条目）：名字拿得到就用，拿不到也照样能拿掉。
-    const patient = this.state.patients.find((row) => row.id === entry.patientId)
-    const name = patient?.name || entry.patientId
+    const name = this.patientLabel(this.state.patients.find((row) => row.id === entry.patientId)) || entry.patientId
     day.entries = day.entries.filter((item) => item.id !== entryId)
     this.save()
     this.audit(deviceId, "从今天拿掉", { 病人: name })
