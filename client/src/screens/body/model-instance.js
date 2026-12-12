@@ -1,6 +1,6 @@
 import { BatchedMesh, Group, Mesh, MeshStandardMaterial, SphereGeometry } from "three"
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js"
-import { BONE, CHIEF, MUSCLE, restingColor } from "./presentation.js"
+import { BONE, MUSCLE, restingColor } from "./presentation.js"
 
 function createDomLabel() {
   const badge = document.createElement("div")
@@ -85,7 +85,7 @@ export function instantiateBodyBlueprint(blueprint, figure, { createLabel = crea
       geometries.add(geometry)
       const base = restingColor(marker.id, marker.invisible ? "bone" : "node")
       const material = trackMaterial(new MeshStandardMaterial(marker.invisible
-        ? { color: CHIEF, transparent: true, opacity: 0, depthWrite: false }
+        ? { transparent: true, opacity: 0, depthWrite: false }
         : { color: base, roughness: 0.45, metalness: 0.02 }))
       const mesh = new Mesh(geometry, material)
       mesh.position.copy(marker.point)
@@ -93,7 +93,7 @@ export function instantiateBodyBlueprint(blueprint, figure, { createLabel = crea
       mesh.userData.side = marker.side
       figure.add(mesh)
       pickMeshes.push(mesh)
-      markers.push({ id: marker.id, material, base, side: marker.side })
+      markers.push({ id: marker.id, material, base, side: marker.side, markerMesh: mesh, invisible: marker.invisible })
     }
 
     for (const [key, anchor] of blueprint.labelAnchors) {

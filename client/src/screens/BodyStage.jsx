@@ -1,653 +1,395 @@
-// 预览人体使用 BodyParts3D 网格。正式小程序用同一批 glb，改由 xr-frame 加载。
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useImperativeHandle, useRef, useState } from "react"
 import {
-  DirectionalLight,
-  Group,
-  HemisphereLight,
-  PerspectiveCamera,
-  Raycaster,
-  Scene,
-  Vector2,
-  Vector3,
-  WebGLRenderer,
+  DirectionalLight, Group, HemisphereLight, OrthographicCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer,
 } from "three"
 import { CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js"
-import { hasSides, targetById } from "@shared/catalog.js"
-import { BODY_CAMERA, BODY_FILES, OCCLUDED_TARGETS } from "@shared/body-map.js"
+import { targetById } from "@shared/catalog.js"
+import { BODY_FILES, OCCLUDED_TARGETS } from "@shared/body-map.js"
 import { BODY_BYTES } from "@shared/body-assets.js"
-import { VIEW_NEAR, VIEW_FAR } from "@shared/body-notes.js"
-import { Icon } from "../components/Icon.jsx"
-import { drawAnnotation, focusPose, placeLabels } from "./body/focus.js"
+import { markKey } from "@shared/body-marks.js"
+import { taskKey } from "@shared/body-tasks.js"
 import { chooseBodyHit } from "@shared/body-pick.js"
-import {
-  buildMarkState,
-  highlightMarkKeys,
-  markKey,
-  ordersFor,
-  resolvePaintRole,
-} from "@shared/body-marks.js"
-import {
-  hexForRole,
-  oppositeSide,
-  painLabelKeys,
-  paintOrderLabel,
-  roundPoint,
-  sideOf,
-} from "./body/presentation.js"
+import { Icon } from "../components/Icon.jsx"
+import { frame, placeLabels } from "./body/focus.js"
+import { roundPoint } from "./body/presentation.js"
+import { bindStretchRig } from "./body/stretch-rig.js"
 import { instantiateBodyBlueprint } from "./body/model-instance.js"
-import {
-  downloadSnapshot,
-  listenToDownloads,
-  loadBodyBlueprint,
-} from "./body/model-source.js"
+import { downloadSnapshot, listenToDownloads, loadBodyBlueprint } from "./body/model-source.js"
 import "./body.css"
 
 const DRAG_PX = 8
-const MIN_Z = 1.7
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value))
 
-function megabytes(bytes) {
-  return (bytes / 1048576).toFixed(1)
+function paint(instance, { items, selected, mapping, movement, side }) {
+  const labels = new Map(items.map((item, i) => [taskKey(item), { ...item, index: i }]))
+  const deep = OCCLUDED_TARGETS.has(labels.get(selected)?.targetId)
+  function dim(material, faint) {
+    material.transparent = Boolean(faint)
+    material.opacity = faint ? .13 : 1
+    material.depthWrite = !faint
+  }
+  dim(instance.boneMat, Boolean(mapping || deep || movement))
+  for (const marker of instance.markers) {
+    const { id, material, markerMesh } = marker
+    const key = markKey(id, marker.side)
+    const item = labels.get(key)
+    const active = key === selected
+    const moving = movement?.targetId === id && marker.side === side
+    const label = instance.labelAnchors.get(key)
+    // 虚拟点只在选中后显示；膝部拾取体始终透明。
+    if (markerMesh) markerMesh.visible = !movement && (Boolean(item) || Boolean(marker.invisible && !mapping))
+    if (!marker.invisible) {
+      const faint = movement ? !moving : mapping ? (!item || (selected && !active)) : deep && !active
+      dim(material, faint)
+      if (mapping && item && selected && !active) material.opacity = deep ? .18 : .38
+      let color = marker.base
+      if (movement) {
+        if (moving) color = 0xff792f
+        else if (marker.side === side) {
+          const arm = /brachii|brachioradialis|forearm/.test(id)
+          if (arm === Boolean(movement.arm) && !/pectoralis|obliquus|serratus|trapezius/.test(id)) material.opacity = .38
+        }
+      } else if (item) {
+        if (mapping) color = active ? 0xf57b25 : 0x08978a
+        else color = item.done ? 0x63a99b : active ? 0x165ae2 : 0x4886df
+      }
+      material.color.setHex(color)
+    }
+    if (!label) continue
+    label.visible = Boolean(item && !movement)
+    if (!label.visible) continue
+    label.element.textContent = mapping ? String.fromCharCode(65 + item.index) : String(item.index + 1)
+    label.element.dataset.key = key
+    label.element.className = ["body-stage-label", mapping && "is-map", active && "is-active", item.done && "is-done"].filter(Boolean).join(" ")
+  }
 }
 
-export function BodyStage({
-  chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder = null, highlightTargets = null,
-  reselecting, onSelect, readOnly = false, initialView, onPose, onPin, annotation,
-  selectedTargets, assessmentSpots,
-}) {
-  const viewRef = useRef(null)
-  const propsRef = useRef(null)
-  const overlayRef = useRef(null)
-  const resetRef = useRef(null)
-  const paintRef = useRef(() => {})
-  const yawRef = useRef(null)
-  const zoomRef = useRef(null)
+function setUpStage(view, props, notify) {
+  let stopped = false
+  let renderer, labelRenderer, observer, instance, stretch, frameId
+  let needsResize = true
+  const unlisten = []
+  const scene = new Scene()
+  const figure = new Group()
+  const camera = new OrthographicCamera(-1, 1, 1, -1, .01, 20)
+  camera.position.z = 5
+  const size = new Vector2()
+  const center = new Vector3()
+  let zoom = 1
+  let panY = 0
+  let amount = 0
+  let facing = ""
+  let pose = {}
+
+  function dispose() {
+    if (stopped) return
+    stopped = true
+    cancelAnimationFrame(frameId)
+    observer?.disconnect()
+    for (const off of unlisten) off()
+    stretch?.dispose()
+    instance?.dispose()
+    renderer?.dispose()
+    view.replaceChildren()
+    for (const key of ["ready", "picks", "camera", "bounds", "amount"]) delete view.dataset[key]
+  }
+
+  function fail(error) {
+    if (stopped) return
+    dispose()
+    view.dataset.error = String(error?.message || error)
+    notify.phase("failed")
+  }
+
+  function draw() {
+    if (stopped || frameId != null || !size.y) return
+    frameId = requestAnimationFrame(() => {
+      frameId = null
+      if (stopped) return
+      try {
+        // 更改缓冲区大小和绘制放在同一帧，避免切换模式时闪空。
+        if (needsResize) {
+          renderer.setSize(size.x, size.y, false)
+          labelRenderer.setSize(size.x, size.y)
+          needsResize = false
+        }
+        if (!instance) return
+        const { movement, side } = props.current
+        stretch.render(renderer, scene, camera, movement, side, amount)
+        labelRenderer.domElement.hidden = Boolean(movement)
+        if (!movement) {
+          labelRenderer.render(scene, camera)
+          placeLabels(instance.labelAnchors, camera, size.x, size.y)
+        }
+        if (!view.dataset.ready) {
+          view.dataset.ready = "1"
+          notify.phase("ready")
+        }
+      } catch (error) { fail(error) }
+    })
+  }
+
+  function turn(yaw) {
+    if (stopped) return
+    figure.rotation.y = Math.atan2(Math.sin(yaw), Math.cos(yaw))
+    const face = Math.cos(yaw) > .96 ? "front" : Math.cos(yaw) < -.96 ? "back" : ""
+    if (face !== facing) {
+      facing = face
+      notify.facing(face)
+    }
+    center.set(pose.x || 0, pose.y ?? .84, pose.z || 0).applyQuaternion(figure.quaternion)
+    camera.position.set(center.x, center.y + panY, 5)
+    camera.updateMatrixWorld()
+    stretch?.invalidate()
+    view.dataset.camera = JSON.stringify({ x: center.x, y: camera.position.y, yaw, span: camera.top * 2 })
+    draw()
+  }
+
+  function setZoom(value) {
+    zoom = clamp(value, pose.height ? .45 : 1, 4)
+    if (zoom <= 1) panY = 0
+    if (size.y) frame(camera, size.x, size.y, pose, zoom)
+    turn(figure.rotation.y)
+  }
+  function reset() {
+    pose = props.current.pose || {}
+    zoom = 1
+    panY = 0
+    if (size.y) frame(camera, size.x, size.y, pose, zoom)
+    turn(pose.yaw || 0)
+  }
+  function resize() {
+    const { clientWidth: w, clientHeight: h } = view
+    if (stopped || w < 2 || h < 2 || (size.x === w && size.y === h)) return
+    size.set(w, h)
+    needsResize = true
+    setZoom(zoom)
+  }
+
+  const raycaster = new Raycaster()
+  function pick(x, y) {
+    const current = props.current
+    if (!instance || current.movement) return
+    const { labelAnchors, pickMeshes } = instance
+    // 标签和肌肉用同一个入口，背面或深层也能直接点。
+    for (const [key, label] of labelAnchors) {
+      if (!label.visible || label.element.style.visibility === "hidden") continue
+      const box = label.element.getBoundingClientRect()
+      if (!box.width || x < box.left - 4 || x > box.right + 4 || y < box.top - 4 || y > box.bottom + 4) continue
+      const [id, side] = key.split(":")
+      current.onPick(id, side === "mid" ? null : side)
+      return
+    }
+    const rect = view.getBoundingClientRect()
+    const pointer = new Vector2((x - rect.left) / rect.width * 2 - 1, 1 - (y - rect.top) / rect.height * 2)
+    figure.updateWorldMatrix(true, true)
+    raycaster.setFromCamera(pointer, camera)
+    const active = pickMeshes.filter((mesh) => {
+      const { targetId, side } = mesh.userData
+      return mesh.visible && (!current.mapping || labelAnchors.get(markKey(targetId, side))?.visible)
+    })
+    const hits = raycaster.intersectObjects(active, false)
+    // 透视时，点可见的深层肌肉要命中它本身，不能误加覆盖它的浅层任务。
+    if (instance.boneMat.transparent && current.selected) {
+      const focused = hits.find(({ object: { userData } }) => markKey(userData.targetId, userData.side) === current.selected)
+      if (focused) {
+        const { targetId, side } = focused.object.userData
+        current.onPick(targetId, side)
+        return
+      }
+    }
+    const surface = current.mapping ? null : raycaster.intersectObjects(instance.batchedMeshes.filter((mesh) => !mesh.userData.targetId), false)[0]
+    const ranked = hits.filter((hit) => !surface || hit.distance <= surface.distance + .001).map((hit) => {
+      const { targetId, side } = hit.object.userData
+      return { targetId, side, kind: targetById(targetId).kind, distance: hit.distance }
+    })
+    const chosen = chooseBodyHit(ranked)
+    if (chosen) {
+      current.onPick(chosen.targetId, chosen.side)
+      return
+    }
+    if (!surface && !hits.length) return
+    let nearest = null
+    let distance = 14
+    for (const [key, label] of labelAnchors) {
+      if (current.mapping && !label.visible) continue
+      const pt = label.position.clone().applyMatrix4(figure.matrixWorld).project(camera)
+      const delta = Math.hypot((pointer.x - pt.x) * rect.width / 2, (pointer.y - pt.y) * rect.height / 2)
+      if (delta < distance) {
+        distance = delta
+        nearest = key
+      }
+    }
+    if (nearest) {
+      const [id, side] = nearest.split(":")
+      current.onPick(id, side === "mid" ? null : side)
+    }
+  }
+
+  function listen(target, type, fn) {
+    target.addEventListener(type, fn)
+    unlisten.push(() => target.removeEventListener(type, fn))
+  }
+  function gestures() {
+    const pointers = new Map()
+    let drag, pinch, tap
+    const distance = () => {
+      const [a, b] = pointers.values()
+      return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+    }
+    listen(view, "pointerdown", (event) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return
+      tap = null
+      pointers.set(event.pointerId, event)
+      try { view.setPointerCapture(event.pointerId) } catch { /* 仍按移动距离判断 */ }
+      if (pointers.size > 1) {
+        drag = null
+        pinch = { start: distance(), zoom }
+      } else {
+        drag = { x: event.clientX, y: event.clientY, yaw: figure.rotation.y, panY }
+      }
+    })
+    listen(view, "pointermove", (event) => {
+      if (!pointers.has(event.pointerId)) return
+      pointers.set(event.pointerId, event)
+      if (pointers.size >= 2 && pinch?.start > 8) return setZoom(pinch.zoom * distance() / pinch.start)
+      if (!drag) return
+      const dx = event.clientX - drag.x
+      const dy = event.clientY - drag.y
+      if (!drag.turned && Math.hypot(dx, dy) < DRAG_PX) return
+      drag.turned = true
+      if (zoom > 1) panY = clamp(drag.panY + dy * camera.top * 2 / size.y, -center.y, 1.68 - center.y)
+      turn(drag.yaw + dx * .009)
+    })
+    function end(event) {
+      pointers.delete(event.pointerId)
+      if (event.type === "pointerup" && drag && !drag.turned && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < DRAG_PX) {
+        tap = { x: event.clientX, y: event.clientY }
+      }
+      if (pointers.size < 2) pinch = null
+      drag = null
+    }
+    listen(view, "pointerup", end)
+    listen(view, "pointercancel", end)
+    // 触屏抬手后浏览器还会派发 click。等这次 click 再开编辑器，避免点穿到新弹层的遮罩。
+    listen(view, "click", () => {
+      if (tap) pick(tap.x, tap.y)
+      tap = null
+    })
+    listen(view, "wheel", (event) => {
+      event.preventDefault()
+      setZoom(zoom * Math.exp(-event.deltaY * .0015))
+    })
+  }
+
+  function update() {
+    if (!instance || stopped) return
+    paint(instance, props.current)
+    draw()
+  }
+  function animate(value = amount) {
+    amount = value
+    if (!stretch || stopped) return
+    if (props.current.movement) view.dataset.amount = amount.toFixed(3)
+    else delete view.dataset.amount
+    draw()
+  }
+  async function start() {
+    delete view.dataset.error
+    renderer = new WebGLRenderer({ antialias: true, alpha: true })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75))
+    labelRenderer = new CSS2DRenderer()
+    Object.assign(labelRenderer.domElement.style, { position: "absolute", inset: "0", pointerEvents: "none" })
+    view.append(renderer.domElement, labelRenderer.domElement)
+    listen(renderer.domElement, "webglcontextlost", (event) => {
+      event.preventDefault()
+      fail(new Error("WebGL context lost"))
+    })
+    scene.add(figure, new HemisphereLight(0xffffff, 0xd2deed, 1.28))
+    const sun = new DirectionalLight(0xffffff, 1.65)
+    sun.position.set(.65, 1.3, 1.4)
+    const fill = new DirectionalLight(0xe4edff, .8)
+    fill.position.set(-.9, .4, -.8)
+    scene.add(sun, fill)
+    gestures()
+    observer = new ResizeObserver(resize)
+    observer.observe(view)
+    resize()
+    reset()
+    const blueprint = await loadBodyBlueprint((n) => { if (!stopped) notify.progress(n) })
+    if (stopped) return
+    instance = instantiateBodyBlueprint(blueprint, figure)
+    stretch = bindStretchRig(instance, blueprint)
+    view.dataset.picks = JSON.stringify(blueprint.picks)
+    view.dataset.bounds = JSON.stringify({ min: roundPoint(blueprint.bounds.min), max: roundPoint(blueprint.bounds.max) })
+    update()
+    animate()
+  }
+  start().catch(fail)
+  return { dispose, reset, turn, zoom: (factor) => setZoom(zoom * factor), update, animate }
+}
+
+export function BodyStage(props) {
+  const view = useRef(null)
+  const stage = useRef(null)
+  const current = useRef(props)
+  current.current = props
   const [phase, setPhase] = useState("loading")
+  const [attempt, setAttempt] = useState(0)
   const [facing, setFacing] = useState("front")
   const [progress, setProgress] = useState(0)
   const [download, setDownload] = useState(downloadSnapshot)
-  // 加载失败后整段初始化重来一遍的计数器（挂进大 effect 的依赖）。
-  const [attempt, setAttempt] = useState(0)
-
-  propsRef.current = {
-    chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, onSelect, readOnly,
-    initialView, onPose, onPin, annotation, selectedTargets, assessmentSpots,
-  }
-
   useEffect(() => {
-    const view = viewRef.current
-    if (!view) return undefined
-
-    let mounted = true
-    let stopped = false
-    let released = false
-    let frameId = null
-    const unlisten = []
-    let renderer = null
-    let labelRenderer = null
-    let resizeObserver = null
-    let modelInstance = null
-
-    function listen(target, type, fn) {
-      target.addEventListener(type, fn)
-      unlisten.push(() => target.removeEventListener(type, fn))
+    const scene = setUpStage(view.current, current, { phase: setPhase, facing: setFacing, progress: setProgress })
+    stage.current = scene
+    let timer
+    const stop = listenToDownloads(() => {
+      timer ||= setTimeout(() => { timer = null; setDownload(downloadSnapshot()) }, 180)
+    })
+    return () => {
+      stop()
+      clearTimeout(timer)
+      scene.dispose()
     }
+  }, [attempt])
+  useEffect(() => { stage.current.reset() }, [props.pose])
+  useEffect(() => { stage.current.update() }, [props.items, props.selected, props.mapping, props.movement, props.side])
+  useEffect(() => { stage.current.animate(0) }, [props.movement, props.side])
+  useImperativeHandle(props.ref, () => ({ animate: (value) => stage.current?.animate(value) }), [])
 
-    function release() {
-      if (released) return
-      released = true
-      stopped = true
-      if (frameId !== null) cancelAnimationFrame(frameId)
-      resizeObserver?.disconnect()
-      for (const off of unlisten) off()
-      unlisten.length = 0
-      yawRef.current = null
-      zoomRef.current = null
-      resetRef.current = null
-      paintRef.current = () => {}
-      if (view.dataset) {
-        delete view.dataset.ready
-        delete view.dataset.picks
-        delete view.dataset.camera
-        delete view.dataset.meshes
-        delete view.dataset.bounds
-      }
-      // 只销毁本次挂载的资源；共享蓝图及其几何会继续服务下一次进入。
-      modelInstance?.dispose()
-      modelInstance = null
-      try {
-        labelRenderer?.domElement.remove()
-      } catch {
-        /* 标签层已经不在页面上 */
-      }
-      labelRenderer = null
-      if (renderer) {
-        try {
-          renderer.dispose()
-          renderer.domElement.remove()
-        } catch {
-          /* 上下文已经没了 */
-        }
-        renderer = null
-      }
-    }
-
-    function fail() {
-      release()
-      if (mounted) setPhase("failed")
-    }
-
-    const markers = []
-    const pickMeshes = []
-    // 透视时被调淡的材质（点选要避开）+ 目标→材质映射（吸附时按目标查），随 applyMarks 重建。
-    const dimmedMaterials = new Set()
-    const materialByTarget = new Map()
-    let pickAnchors = {}
-
-    async function loadBody(figure, invalidate) {
-      const blueprint = await loadBodyBlueprint((loaded) => {
-        if (mounted) setProgress(loaded)
-      })
-      if (stopped) return
-
-      const instance = instantiateBodyBlueprint(blueprint, figure)
-      modelInstance = instance
-      const { boneMat, muscleMat, labelAnchors } = instance
-      markers.push(...instance.markers)
-      pickMeshes.push(...instance.pickMeshes)
-
-      function applyMarks() {
-        const current = propsRef.current
-        const state = buildMarkState({
-          chiefSiteId: current.chiefSiteId,
-          chiefSide: current.chiefSide,
-          items: current.items,
-        })
-        // 空列表 = 正常上色。有列表时只把这些目标留在原来的角色色，其余降到透视那一档。
-        const focusKeys = highlightMarkKeys(current.highlightTargets)
-        const selected = highlightMarkKeys(current.selectedTargets)
-        const notes = new Map(current.assessmentSpots?.map((spot) => [markKey(spot.targetId, spot.side), spot]))
-        const focusing = focusKeys.size > 0
-        // 查看时不叠疼痛数字，退出后照旧。不另画一套带序号的肌肉标签。
-        const painKeys = focusing ? null : painLabelKeys(markers, state, current.painByOrder, current.painKeyByOrder)
-        for (const entry of markers) {
-          const role = resolvePaintRole(entry.id, entry.side, state)
-          entry.material.color.setHex(hexForRole(role, entry.base))
-          const order = ordersFor(entry.id, entry.side, state)
-          const key = markKey(entry.id, entry.side)
-          const label = labelAnchors.get(key)
-          const spot = notes.get(key)
-          const paused = order.some((n) => current.items[n - 1]?.problem && !current.items[n - 1]?.done)
-          if (selected.has(key)) entry.material.color.setHex(0x008578)
-          else if (paused || spot) entry.material.color.setHex(0xc54433)
-          if (!label) continue
-          // 教学只用颜色区分目标与关联肌肉，关联列表的索引不是医嘱步骤号。
-          label.visible = !current.readOnly && (order.length > 0 || Boolean(spot))
-          if (spot) {
-            label.element.className = "body-stage-label is-review"
-            label.element.textContent = `${spot.pain != null ? `疼${spot.pain}` : "记"}${spot.pending ? " ?" : ""}`
-            continue
-          }
-          if (label.visible) {
-            paintOrderLabel(
-              label,
-              order,
-              role,
-              focusing ? null : current.painByOrder,
-              Boolean(painKeys?.has(markKey(entry.id, entry.side))),
-              current.painKeyByOrder,
-              markKey(entry.id, entry.side),
-            )
-            label.element.classList.toggle("is-selected", selected.has(key))
-            label.element.classList.toggle("is-review", paused)
-            if (paused) label.element.append(" !")
-          } else {
-            label.element.replaceChildren()
-          }
-        }
-        // 深层肌肉被浅层盖住：单子上出现这类目标时自动「透视」，
-        // 无关的组调淡，颜色和序号才看得见。不需要任何人按开关。
-        const markedIds = new Set([state.chiefSiteId])
-        for (const key of state.byKey.keys()) markedIds.add(String(key).split(":")[0])
-        markedIds.delete(null)
-        const xray = !current.selectedTargets && !focusing && [...markedIds].some((id) => OCCLUDED_TARGETS.has(id))
-        dimmedMaterials.clear()
-        materialByTarget.clear()
-        for (const entry of markers) materialByTarget.set(entry.id, entry.material)
-        const dim = (material, marked) => {
-          if (material.opacity === 0) return // 隐形拾取球不参与透视
-          const faint = (focusing || xray) && !marked
-          material.transparent = faint
-          material.opacity = faint ? 0.12 : 1
-          material.depthWrite = !faint
-          if (faint) dimmedMaterials.add(material)
-        }
-        for (const entry of markers) {
-          const marked = focusing ? focusKeys.has(markKey(entry.id, entry.side)) : markedIds.has(entry.id)
-          dim(entry.material, marked)
-        }
-        dim(boneMat, false)
-        dim(muscleMat, false)
-        invalidate()
-      }
-
-      paintRef.current = applyMarks
-      applyMarks()
-      resetRef.current?.()
-
-      pickAnchors = blueprint.picks
-      view.dataset.picks = JSON.stringify(pickAnchors)
-      view.dataset.camera = JSON.stringify(BODY_CAMERA)
-      // 调试/自检钩子：件数和最终包围盒。归一化出过 NaN（整屏空白）的事故就靠这两个值兜住。
-      view.dataset.meshes = String(instance.pickMeshes.length + instance.contextMeshCount)
-      view.dataset.bounds = blueprint.bounds.isEmpty()
-        ? ""
-        : JSON.stringify({ min: roundPoint(blueprint.bounds.min), max: roundPoint(blueprint.bounds.max) })
-      view.dataset.ready = "1"
-      if (mounted) setPhase("ready")
-    }
-
-    try {
-      const scene = new Scene()
-      const camera = new PerspectiveCamera(BODY_CAMERA.fov, 1, 0.05, 30)
-      camera.position.set(BODY_CAMERA.x, BODY_CAMERA.y, BODY_CAMERA.z)
-      camera.lookAt(0, BODY_CAMERA.lookY, 0)
-
-      const size = new Vector2()
-      // setSize 会清空 WebGL 缓冲。等到实际绘制时一起改尺寸，避免切换工具时闪空一帧。
-      let needsResize = true
-      // 一帧内的标记、旋转、缩放和尺寸变化合并绘制；静止时不再申请下一帧。
-      function invalidate() {
-        if (stopped || frameId !== null) return
-        frameId = requestAnimationFrame(() => {
-          frameId = null
-          if (stopped) return
-          try {
-            if (needsResize) {
-              renderer.setSize(size.x, size.y, false)
-              labelRenderer.setSize(size.x, size.y)
-              needsResize = false
-            }
-            renderer.render(scene, camera)
-            labelRenderer.render(scene, camera)
-            if (!modelInstance) return
-            if (propsRef.current.readOnly) drawAnnotation(overlayRef.current, propsRef.current.annotation, figure, camera, view)
-            else placeLabels(modelInstance.labelAnchors, camera, size.x, size.y)
-          } catch {
-            fail()
-          }
-        })
-      }
-
-      // 背景留给 CSS，画布和加载态共用同一套深浅色。
-      renderer = new WebGLRenderer({ antialias: true, alpha: true })
-      if (!renderer.getContext()) throw new Error("webgl")
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
-      renderer.domElement.style.display = "block"
-      renderer.domElement.style.width = "100%"
-      renderer.domElement.style.height = "100%"
-
-      labelRenderer = new CSS2DRenderer()
-      Object.assign(labelRenderer.domElement.style, {
-        position: "absolute",
-        left: "0",
-        top: "0",
-        pointerEvents: "none",
-      })
-      view.append(renderer.domElement, labelRenderer.domElement)
-
-      scene.add(new HemisphereLight(0xffffff, 0xcbd5e5, 1.05))
-      const sun = new DirectionalLight(0xffffff, 1.55)
-      sun.position.set(0.6, 1.6, 1.3)
-      scene.add(sun)
-      const fill = new DirectionalLight(0xe4edff, 0.75)
-      fill.position.set(-0.9, 0.4, -0.8)
-      scene.add(fill)
-
-      const figure = new Group()
-      scene.add(figure)
-      let camZ = BODY_CAMERA.z
-      let focusCenter = null
-      let lastFacing
-      function updatePose(yaw) {
-        figure.rotation.y = Math.atan2(Math.sin(yaw), Math.cos(yaw))
-        const nextFacing = Math.cos(yaw) > .95 ? "front" : Math.cos(yaw) < -.95 ? "back" : ""
-        if (nextFacing !== lastFacing) {
-          lastFacing = nextFacing
-          setFacing(nextFacing)
-        }
-        if (focusCenter) {
-          camera.position.copy(focusCenter).applyQuaternion(figure.quaternion)
-          camera.position.z += camZ
-          propsRef.current.onPose?.({ yaw: figure.rotation.y, distance: camZ })
-        } else {
-          camera.position.z = camZ
-          if (camZ >= BODY_CAMERA.z) camera.position.y = BODY_CAMERA.y
-        }
-        camera.updateMatrixWorld()
-        invalidate()
-      }
-      yawRef.current = updatePose
-      resetRef.current = () => {
-        if (!propsRef.current.readOnly) return updatePose(0)
-        if (!modelInstance) return
-        const pose = focusPose(modelInstance.labelAnchors, propsRef.current)
-        focusCenter = pose.center
-        camZ = pose.distance
-        updatePose(pose.yaw)
-      }
-      function setZoom(z) {
-        camZ = Math.min(VIEW_FAR, Math.max(focusCenter ? VIEW_NEAR : MIN_Z, z))
-        updatePose(figure.rotation.y)
-      }
-      zoomRef.current = (delta) => setZoom(camZ + delta * (focusCenter ? Math.min(1, camZ * 0.62) : 1))
-
-      const pointer = new Vector2()
-      const raycaster = new Raycaster()
-      const pointers = new Set()
-      const pointerPos = new Map()
-      let drag = null
-      let pinch = null
-
-      function pick(clientX, clientY) {
-        // 查看参与肌肉时点模型不派工、不点亮、不开弹层。转动和缩放仍走原来的拖拽。
-        const current = propsRef.current
-        if (!current.onPin && (current.readOnly || highlightMarkKeys(current.highlightTargets).size > 0)) return
-        const rect = renderer.domElement.getBoundingClientRect()
-        if (rect.width < 1 || rect.height < 1) return
-        // 序号也能点：深层和背侧的标记不会被表面的另一块肌肉截走。
-        if (!current.onPin && modelInstance) {
-          for (const [key, label] of modelInstance.labelAnchors) {
-            if (!label.visible || label.element.style.visibility === "hidden") continue
-            const box = label.element.getBoundingClientRect()
-            if (!box.width || clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom) continue
-            const [id, side] = key.split(":")
-            current.onSelect?.(id, side === "mid" ? null : side)
-            return
-          }
-        }
-        pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1
-        pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1
-        figure.updateWorldMatrix(true, true)
-        raycaster.setFromCamera(pointer, camera)
-        // 透视开着时被调淡的组不参与点选：看得见谁就点得中谁，别让幽灵一样的浅层截走射线。
-        const active = pickMeshes.filter((mesh) => !dimmedMaterials.has(mesh.material))
-        if (current.onPin) {
-          // 先取高亮网格（深层也能标），其次取可见的周围组织；空白不能写成坐标。
-          const hit = raycaster.intersectObjects(active.filter((mesh) => mesh.material.opacity > 0), false)[0]
-            || raycaster.intersectObject(figure, true).find((row) => row.object.material.opacity > 0)
-          current.onPin(hit ? roundPoint(figure.worldToLocal(hit.point.clone())) : null)
-          return
-        }
-        const ranked = raycaster.intersectObjects(active, false).map((hit) => {
-          const targetId = hit.object.userData.targetId
-          return {
-            hit,
-            targetId,
-            kind: targetById(targetId)?.kind || "muscle",
-            distance: hit.distance,
-          }
-        })
-        let chosen = chooseBodyHit(ranked)
-        if (chosen) {
-          // 隔骨不算：身体最近的命中若在这条选项之前且是上下文（肋骨挡着、打到的是身后的脊椎），
-          // 这次直点作废走吸附——点哪儿就是哪儿，别隔着胸腔选到腰。被调淡的组两边都不算。
-          const surface = raycaster.intersectObject(figure, true)[0]
-          if (
-            surface &&
-            surface.object !== chosen.hit.object &&
-            surface.distance < chosen.hit.distance - 1e-3 &&
-            !pickMeshes.includes(surface.object)
-          ) {
-            chosen = null
-          }
-        }
-        if (!chosen && raycaster.intersectObject(figure, true).length > 0) {
-          chosen = snapToNearest(clientX, clientY)
-        }
-        const id = chosen?.targetId
-        if (!id) return
-        const side = chosen.hit
-          ? chosen.hit.object.userData.side ?? sideOf(chosen.hit.point, id)
-          : chosen.side ?? null
-        propsRef.current.onSelect?.(id, side)
-      }
-
-      // 锚点吸附：把各目标的锚点（左右各算一次）投影到屏幕，找点按位置最近的。
-      function snapToNearest(clientX, clientY) {
-        const rect = renderer.domElement.getBoundingClientRect()
-        const v = new Vector3()
-        let best = null
-        // 锚点存在 figure 局部坐标里；背面视图旋转过，投影前必须带入当前人体矩阵。
-        figure.updateWorldMatrix(true, false)
-        for (const [id, pick] of Object.entries(pickAnchors)) {
-          if (dimmedMaterials.has(materialByTarget.get(id))) continue
-          const target = targetById(id)
-          if (!target) continue
-          const baseSide = hasSides(target) ? pick.side || sideOf(pick, id) : null
-          // 原始锚点和镜像点各自带明确患者侧；镜像侧只由原始侧取反得到。
-          const spots = baseSide
-            ? [
-                { x: pick.x, y: pick.y, z: pick.z, side: baseSide },
-                { x: -pick.x, y: pick.y, z: pick.z, side: oppositeSide(baseSide) },
-              ]
-            : [{ x: pick.x, y: pick.y, z: pick.z, side: null }]
-          for (const spot of spots) {
-            v.set(spot.x, spot.y, spot.z).applyMatrix4(figure.matrixWorld).project(camera)
-            if (v.z < -1 || v.z > 1) continue
-            const sx = rect.left + rect.width * (0.5 + v.x / 2)
-            const sy = rect.top + rect.height * (0.5 - v.y / 2)
-            const dist = Math.hypot(sx - clientX, sy - clientY)
-            if (dist >= 14 || (best && dist >= best.dist)) continue
-            best = { dist, targetId: id, side: spot.side }
-          }
-        }
-        return best ? { targetId: best.targetId, hit: null, side: best.side } : null
-      }
-
-      function onDown(event) {
-        if (event.pointerType === "mouse" && event.button !== 0) return
-        pointers.add(event.pointerId)
-        pointerPos.set(event.pointerId, { x: event.clientX, y: event.clientY })
-        if (pointers.size >= 2) {
-          drag = null
-          const pts = [...pointerPos.values()]
-          pinch = {
-            dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
-            z: camZ,
-          }
-          return
-        }
-        drag = {
-          id: event.pointerId,
-          x: event.clientX,
-          y: event.clientY,
-          lastX: event.clientX,
-          lastY: event.clientY,
-          turned: false,
-        }
-        try {
-          view.setPointerCapture(event.pointerId)
-        } catch {
-          /* 捕获失败时仍按移动距离判断 */
-        }
-      }
-
-      function onMove(event) {
-        if (pointerPos.has(event.pointerId)) {
-          pointerPos.set(event.pointerId, { x: event.clientX, y: event.clientY })
-        }
-        if (pinch && pointerPos.size >= 2) {
-          const pts = [...pointerPos.values()]
-          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)
-          if (pinch.dist > 8 && dist > 8) setZoom(pinch.z * (pinch.dist / dist))
-          return
-        }
-        if (!drag || event.pointerId !== drag.id || pointers.size > 1) return
-        const dist = Math.hypot(event.clientX - drag.x, event.clientY - drag.y)
-        if (dist > DRAG_PX) {
-          drag.turned = true
-          if (!focusCenter && camZ < BODY_CAMERA.z) {
-            camera.position.y = Math.min(1.55, Math.max(0.08, camera.position.y + (event.clientY - drag.lastY) * camZ * 0.61 / view.clientHeight))
-          }
-          updatePose(figure.rotation.y + (event.clientX - drag.lastX) * 0.008)
-        }
-        drag.lastX = event.clientX
-        drag.lastY = event.clientY
-      }
-
-      function onUp(event) {
-        pointers.delete(event.pointerId)
-        pointerPos.delete(event.pointerId)
-        if (pointerPos.size < 2) pinch = null
-        if (!drag || drag.id !== event.pointerId) return
-        const dist = Math.hypot(event.clientX - drag.x, event.clientY - drag.y)
-        const turned = drag.turned
-        drag = null
-        if (turned || dist > DRAG_PX || pointers.size > 0) return
-        if (dist < DRAG_PX) pick(event.clientX, event.clientY)
-      }
-
-      function onCancel(event) {
-        pointers.delete(event.pointerId)
-        pointerPos.delete(event.pointerId)
-        if (pointerPos.size < 2) pinch = null
-        if (drag?.id === event.pointerId) drag = null
-      }
-
-      listen(view, "pointerdown", onDown)
-      listen(view, "pointermove", onMove)
-      listen(view, "pointerup", onUp)
-      listen(view, "pointercancel", onCancel)
-      let contextLostRetried = false
-      listen(renderer.domElement, "webglcontextlost", (event) => {
-        event.preventDefault()
-        fail()
-        // 上下文丢失多半能自己恢复：自动重建一次，别让人手点「重试」；
-        // 接连丢就不再硬试，交给手动重试。
-        if (!contextLostRetried && mounted) {
-          contextLostRetried = true
-          window.setTimeout(() => {
-            if (!mounted) return
+  return (
+    <section className="body-stage" aria-label="三维人体">
+      <div className="body-stage-view" ref={view} />
+      {phase === "ready" ? (
+        <>
+          <div className="body-stage-actions">
+            <div>
+              <button type="button" aria-pressed={facing === "front"} onClick={() => stage.current.turn(0)}>正面</button>
+              <button type="button" aria-pressed={facing === "back"} onClick={() => stage.current.turn(Math.PI)}>背面</button>
+            </div>
+            <div>
+              <button type="button" aria-label="放大" onClick={() => stage.current.zoom(1.3)}><Icon name="add" /></button>
+              <button type="button" aria-label="复位" onClick={() => stage.current.reset()}><Icon name="fit" size={18} /></button>
+              <button type="button" aria-label="缩小" onClick={() => stage.current.zoom(1 / 1.3)}><Icon name="minus" /></button>
+            </div>
+          </div>
+          <p className="body-stage-credit">BodyParts3D © Database Center for Life Science · CC BY 4.0</p>
+        </>
+      ) : phase === "failed" ? (
+        <div className="stage-message">
+          <span>人体暂时不可用，可按名称添加任务</span>
+          <button type="button" className="secondary" onClick={() => {
             setPhase("loading")
             setProgress(0)
             setAttempt((n) => n + 1)
-          }, 800)
-        }
-      })
-
-      function resize() {
-        const width = view.clientWidth
-        const height = view.clientHeight
-        if (width < 2 || height < 2 || !renderer || !labelRenderer) return
-        if (size.x === width && size.y === height) return
-        size.set(width, height)
-        camera.aspect = width / height
-        camera.updateProjectionMatrix()
-        needsResize = true
-        invalidate()
-      }
-
-      resizeObserver = new ResizeObserver(resize)
-      resizeObserver.observe(view)
-      resize()
-
-      // 下载进度 0.2 秒刷一次：快网上每个数据块都 setState 太频繁。
-      let downloadTimer = 0
-      const syncDownload = () => {
-        if (downloadTimer) return
-        downloadTimer = window.setTimeout(() => {
-          downloadTimer = 0
-          if (mounted) setDownload(downloadSnapshot())
-        }, 200)
-      }
-      const offDownload = listenToDownloads(syncDownload)
-      unlisten.push(() => {
-        offDownload()
-        window.clearTimeout(downloadTimer)
-      })
-      syncDownload()
-      loadBody(figure, invalidate).catch((err) => {
-        // 加载失败的具体原因挂到节点上：真机上没法开 devtools，还能从 dataset 里看出来。
-        try {
-          view.dataset.error = String(err?.message || err)
-        } catch {
-          /* dataset 不可用就算了 */
-        }
-        fail()
-      })
-    } catch {
-      fail()
-    }
-
-    return () => {
-      mounted = false
-      release()
-    }
-  }, [attempt])
-
-  useEffect(() => {
-    paintRef.current()
-  }, [chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, readOnly, annotation, selectedTargets, assessmentSpots])
-
-  return (
-    <section className={phase === "failed" ? "body-stage is-failed" : "body-stage"}>
-      <div className="body-stage-view" ref={viewRef} />
-      {readOnly ? (
-        <svg className="body-annotation" ref={overlayRef} aria-hidden="true" style={{ visibility: phase === "ready" ? "visible" : "hidden" }}>
-          <circle r="13" />
-          <path />
-        </svg>
-      ) : null}
-      {reselecting && phase === "ready" ? <p className="body-stage-hint">再点一个地方，改要治的位置</p> : null}
-      {phase === "ready" ? (
-        <div className="body-stage-actions">
-          <div className="body-view-group">
-            <button type="button" aria-pressed={facing === "front"} onClick={() => yawRef.current?.(0)}>正面</button>
-            <button type="button" aria-pressed={facing === "back"} onClick={() => yawRef.current?.(Math.PI)}>背面</button>
-          </div>
-          {readOnly ? <button type="button" onClick={() => resetRef.current?.()}><Icon name="reset" size={17} /> 复位</button> : null}
-          <div className="body-view-group">
-            <button type="button" title="靠近" aria-label="靠近" onClick={() => zoomRef.current?.(-0.35)}><Icon name="add" /></button>
-            <button type="button" title="远离" aria-label="远离" onClick={() => zoomRef.current?.(0.35)}><Icon name="minus" /></button>
-          </div>
+          }}>重试</button>
         </div>
-      ) : null}
-      {phase === "ready" ? (
-        <p className="body-stage-credit">BodyParts3D，© Database Center for Life Science，CC BY 4.0</p>
-      ) : null}
-      {phase === "loading" ? (
-        <p className="body-stage-fail">
-          <span>
-            {`正在加载人体 ${progress}/${BODY_FILES.length}`}
-            {download.received > 0 || download.retrying ? (
-              <>
-                <br />
-                <small>
-                  {`已下载 ${megabytes(download.received)} / ${megabytes(BODY_BYTES)} MB`}
-                  {download.retrying ? " · 网络较慢，正在自动重试" : ""}
-                </small>
-              </>
-            ) : null}
-          </span>
-        </p>
-      ) : null}
-      {phase === "failed" ? (
-        <>
-          <p className="body-stage-fail">模型没有加载出来</p>
-          <div className="body-stage-actions">
-            <button
-              type="button"
-              onClick={() => {
-                setPhase("loading")
-                setProgress(0)
-                setAttempt((n) => n + 1)
-              }}
-            >
-              重试
-            </button>
-          </div>
-        </>
-      ) : null}
+      ) : (
+        <div className="stage-message" role="status">
+          <span>{download.retrying ? "网络较慢，正在重试" : `正在加载人体 ${progress}/${BODY_FILES.length}`}</span>
+          <progress max={BODY_BYTES} value={download.received} />
+        </div>
+      )}
     </section>
   )
 }

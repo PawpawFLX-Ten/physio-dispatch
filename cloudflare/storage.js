@@ -19,6 +19,10 @@ export function encodeRecords(state) {
     schema: 1, staff: state.staff, devices: state.devices, lastExportAt: state.lastExportAt,
     pairings: state.pairings, patients: [], templates: [], days: [],
   }
+  if (state.bodyTasks) {
+    meta.hasBodyTasks = true
+    put("body-tasks", state.bodyTasks)
+  }
   for (const patient of state.patients) { meta.patients.push(patient.id); put(`p:${patient.id}`, patient) }
   for (const template of state.templates) { meta.templates.push(template.id); put(`t:${template.id}`, template) }
   for (const [day, record] of Object.entries(state.days)) {
@@ -38,6 +42,7 @@ export function decodeRecords(rows, authMode) {
   const meta = get("meta")
   if (meta.schema !== 1) fail(500, "不支持的云端数据版本")
   const state = normalizeLoadedState({
+    bodyTasks: meta.hasBodyTasks ? get("body-tasks") : null,
     staff: meta.staff, devices: meta.devices, lastExportAt: meta.lastExportAt, pairings: meta.pairings,
     patients: meta.patients.map((id) => get(`p:${id}`)),
     templates: meta.templates.map((id) => get(`t:${id}`)),
@@ -110,7 +115,7 @@ export class DurableClinicStore extends ClinicCore {
   }
 
   backup(before, now = new Date()) {
-    if (!before.staff.length) return
+    if (!before.staff.length && !before.bodyTasks) return
     const timestamp = now.toISOString()
     const candidates = [[`minute:${timestamp.slice(0, 16)}`, "minute"], [`day:${todayKey(now)}`, "day"]]
     let parts

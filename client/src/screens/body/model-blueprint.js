@@ -182,17 +182,15 @@ export function buildBodyBlueprint(models, { merge = mergeGeometries } = {}) {
       const box = unionBox(group.boxes)
       const point = box.getCenter(new Vector3())
       const size = box.getSize(new Vector3())
-      // 承山贴在腓肠肌下段外侧、再往后挪一点，避免挡在比目鱼肌中心射线上。
       point.y = box.min.y + size.y * 0.18
-      point.x = point.x >= 0 ? box.max.x + 0.012 : box.min.x - 0.012
-      point.z = box.min.z - 0.05
-      addCustomMarker("chengshan", point, 0.014)
+      point.z = box.min.z + .01
+      addCustomMarker("chengshan", point, 0.012)
     }
     for (const group of groupsOf("quad")) {
       const box = unionBox(group.boxes)
       const point = box.getCenter(new Vector3())
-      point.x = point.x >= 0 ? box.max.x + 0.02 : box.min.x - 0.02
-      addCustomMarker("itband", point, 0.028)
+      point.x = point.x >= 0 ? box.max.x - 0.01 : box.min.x + 0.01
+      addCustomMarker("itband", point, 0.014)
     }
     const footBySide = new Map()
     for (const box of footBoxes) {
@@ -216,7 +214,6 @@ export function buildBodyBlueprint(models, { merge = mergeGeometries } = {}) {
       const anchor = new Vector3()
       for (const point of points) anchor.add(point)
       anchor.multiplyScalar(1 / points.length)
-      anchor.y += 0.03
       labelAnchors.set(key, anchor)
     }
 

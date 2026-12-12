@@ -13,13 +13,13 @@
     "optimize:body": "node scripts/optimize-body.mjs",
     "icons": "node scripts/make-icons.mjs",
     "lint": "eslint .",
-    "test:equipment": "node scripts/equipment-e2e.mjs",
+    "test:motion": "node scripts/motion-e2e.mjs",
     "test:workflow": "node scripts/workflow-e2e.mjs",
     "test:cloudflare": "node scripts/cloudflare-e2e.mjs",
     "cf:dev": "wrangler dev --env local --ip 127.0.0.1 --persist-to .wrangler/local",
     "cf:build": "npm run build && wrangler deploy --env=\"\" --dry-run --outdir .wrangler/bundle",
     "cf:deploy": "node scripts/cloudflare-deploy.mjs",
-    "test:all": "npm test && npm run lint && npm run build && npm run test:ui && npm run test:equipment && npm run test:workflow && npm run test:cloudflare"
+    "test:all": "npm test && npm run lint && npm run build && npm run test:ui && npm run test:motion && npm run test:workflow && npm run test:cloudflare"
   },
   "dependencies": {
     "compression": "^1.8.2",

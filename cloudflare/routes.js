@@ -1,6 +1,8 @@
 // HTTP 传输适配；所有临床规则仍调用同一份 ClinicCore，防止云版和局域网版漂移。
 export const routes = [
   ["GET", "/api/health", () => ({ ok: true, hosting: "cloudflare" })],
+  ["GET", "/api/body-tasks", (s) => s.bodyTaskView()],
+  ["PUT", "/api/body-tasks", (s, b) => s.saveBodyTasks(b)],
   ["GET", "/api/session", (s, b) => s.view(b.deviceId)],
   ["POST", "/api/setup", (s, b) => s.setup(b)],
   ["POST", "/api/claim", (s, b) => s.claim(b)],

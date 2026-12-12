@@ -12,7 +12,7 @@ const sharedLoader = new GLTFLoader()
 sharedLoader.setMeshoptDecoder(MeshoptDecoder)
 // 字节自己下（卡死会断开重下，GLTFLoader 自带的下载做不到），同时最多下 4 个。
 const downloadSlot = createLimiter(4)
-// 下载跨挂载继续跑，离开病人页再回来，进度接着显示。
+// 下载跨挂载继续跑，模型重试时复用已完成的文件。
 const downloadState = new Map()
 const downloadListeners = new Set()
 

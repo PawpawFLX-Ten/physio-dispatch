@@ -49,6 +49,25 @@ async function startClinic(t) {
   return request
 }
 
+test("人体任务图可直接使用，拒绝旧版本、重复位置、错误侧别与错误关联", async (t) => {
+  const request = await startClinic(t)
+  const path = "/api/body-tasks"
+  const empty = await request(path, null, "GET")
+  assert.equal(empty.version, null)
+  const row = { targetId: "quad", side: "left", technique: "stretch", seconds: 20, done: false, conditionId: "knee" }
+  const saved = await request(path, { items: [{ ...row, assigneeId: "ignored" }], expectedVersion: empty.version }, "PUT")
+  assert.deepEqual(saved.items, [row])
+  assert.equal((await request("/api/session?deviceId=fresh", null, "GET")).stage, "setup")
+  await request(path, { items: [], expectedVersion: empty.version }, "PUT", 409)
+  for (const items of [[row, row], [{ ...row, side: null }], [{ ...row, seconds: -2 }], [{ ...row, conditionId: "cuff" }]]) {
+    await request(path, { items, expectedVersion: saved.version }, "PUT", 400)
+  }
+  assert.deepEqual((await request(path, null, "GET")).items, [row])
+  const cleared = await request(path, { items: [], expectedVersion: saved.version }, "PUT")
+  assert.notEqual(cleared.version, null)
+  await request(path, { items: [row], expectedVersion: empty.version }, "PUT", 409)
+})
+
 test("局域网 HTTP 删除必须拒绝另一台手机修改后的旧版本", { timeout: 15000 }, async (t) => {
   const request = await startClinic(t)
   await request("/api/setup", { deviceId: "doc", staffName: "主治" })

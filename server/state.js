@@ -1,7 +1,21 @@
 // 与持久化介质无关的历史索引、导入导出；局域网和 Cloudflare 共用。
-import { fail, sanitizeState } from "./helpers.js"
+import { bodyTaskItems, fail, id, sanitizeState } from "./helpers.js"
 
 export const stateMethods = {
+  bodyTaskView() {
+    const { items, version } = this.state.bodyTasks || { items: [], version: null }
+    return { stage: "body", items, version }
+  },
+
+  saveBodyTasks({ items, expectedVersion } = {}) {
+    if (expectedVersion !== (this.state.bodyTasks?.version ?? null)) fail(409, "清单已在别处修改，请核对后重试")
+    const next = bodyTaskItems(items)
+    this.state.bodyTasks = { version: id(), items: next }
+    this.save()
+    this.audit("", "更新人体任务图", { 项数: next.length })
+    return this.bodyTaskView()
+  },
+
   rebuildDayIndex() {
     this.byPatient = new Map()
     for (const [day, record] of Object.entries(this.state.days || {})) {

@@ -1,150 +1,94 @@
-.body-stage, .execution-teaching .body-stage {
+.body-stage {
   position: relative;
-  width: 100%;
-  background: var(--model-bg);
   overflow: hidden;
+  min-height: 0;
+  background: var(--model-bg);
   user-select: none;
 }
-
 .body-stage-view {
   position: absolute;
-  inset: 0;
+  inset: 0 0 18px;
   z-index: 0;
   touch-action: none;
+  cursor: grab;
 }
-
-.body-stage.is-failed .body-stage-view {
-  display: none;
-}
-
-.body-stage-hint {
-  position: absolute;
-  z-index: 2;
-  top: 8px;
-  left: 12px;
-  right: 12px;
-  margin: 0;
-  text-align: center;
-  font-size: 13px;
-  line-height: 1.35;
-  color: var(--muted);
-  pointer-events: none;
-}
-
-.body-stage-actions {
-  position: absolute;
-  /* 失败提示层是 z-index 4：操作按钮必须浮在它上面，否则「重试」看不见也点不到。 */
-  z-index: 5;
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.body-stage-actions > * {
-  pointer-events: auto;
-  box-shadow: 0 2px 8px rgb(22 44 79 / 7%);
-  background: var(--card-veil);
-  border-radius: 12px;
-}
-.body-view-group { display: flex; }
-.body-stage .body-stage-actions button {
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 11px;
-  color: var(--ink-2);
-  font-size: 14px;
-  font-weight: 500;
-}
-.body-view-group button { background: transparent; }
-.body-stage .body-view-group button[aria-pressed="true"] {
-  color: var(--action);
-  font-weight: 650;
-  background: var(--accent-bg);
-  box-shadow: inset 0 0 0 2px var(--card);
-}
-
+.body-stage-view:active { cursor: grabbing; }
+.body-stage-view canvas { display: block; width: 100%; height: 100%; }
 .body-stage-credit {
   position: absolute;
-  z-index: 2;
-  top: 4px;
-  left: 8px;
-  right: 8px;
+  inset: auto 0 5px;
   margin: 0;
-  color: var(--muted);
+  line-height: 1.2;
   font-size: 10px;
-  line-height: 1.2;
-  text-align: center;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.body-stage-fail {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0;
-  padding: 16px;
-  background: var(--model-bg);
   text-align: center;
   color: var(--muted);
-  font-size: 16px;
-}
-
-.body-stage-label {
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: var(--bg);
-  color: #1f4c86;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.2;
-  box-shadow: inset 0 0 0 1px #2e5fa3;
   pointer-events: none;
-  white-space: nowrap;
 }
-
-.body-stage-label.is-done {
-  color: #6b7c96;
-  box-shadow: inset 0 0 0 1px #9aabc4;
-  opacity: 0.72;
-}
-
-.body-stage-label.is-selected, .body-stage-label.is-review {
-  color: white;
-  background: #00675c;
-  box-shadow: 0 0 0 2px white;
-}
-.body-stage-label.is-review { background: #ab3226; }
-.body-annotation {
+.body-stage-actions {
   position: absolute;
-  inset: 20px 0 60px;
-  width: 100%;
-  height: calc(100% - 80px);
+  inset: auto var(--gutter) 28px;
   pointer-events: none;
-  stroke-width: 4;
-  stroke: #ffdf52;
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  filter: drop-shadow(0 0 2px #2b2100) drop-shadow(0 1px 1px #2b2100);
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
 }
-
-.body-stage-label.has-pain {
+.body-stage-actions > div {
+  display: grid;
+  gap: 1px;
+  padding: 2px;
+  pointer-events: auto;
+  border-radius: 13px;
+  background: var(--card-veil);
+  box-shadow: 0 2px 8px #152c5110;
+}
+.body-stage-actions button {
+  min-height: 42px;
+  min-width: 42px;
+  padding: 0;
+  background: transparent;
+  color: var(--ink-2);
+  border: 0;
+  font-size: 14px;
+  border-radius: 11px;
+}
+.body-stage-actions [aria-pressed="true"] { color: var(--action); background: var(--accent-bg); font-weight: 650; }
+.body-stage .stage-message { position: relative; }
+.stage-message progress { width: 136px; height: 6px; accent-color: var(--accent); }
+.body-stage-label {
+  --pin-color: #3976d7;
+  min-width: 29px;
+  height: 29px;
+  padding-inline: 6px;
+  border-radius: 30px;
+  line-height: 29px;
+  text-align: center;
+  background: var(--pin-color);
+  color: white;
   font-size: 15px;
-  color: var(--ink);
+  font-weight: 650;
+  box-shadow: 0 0 0 2px white, 0 2px 7px #17325133;
+  pointer-events: auto;
+  cursor: pointer;
 }
-
-.body-stage-label .body-pain-num {
-  font-size: 18px;
-  font-weight: 800;
-  color: var(--ink);
+.body-stage-label.is-active { --pin-color: #144dcd; box-shadow: 0 0 0 2px white, 0 0 0 6px #1e62f32e; }
+.body-stage-label.is-map { --pin-color: #00796e; }
+.body-stage-label.is-map.is-active { --pin-color: #bd520c; box-shadow: 0 0 0 2px white, 0 0 0 6px #ff973e55; }
+.body-stage-label.is-done { --pin-color: #147968; }
+.body-stage-label.is-done::before { content: "✓ "; }
+.body-stage-label::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 1px);
+  left: 50%;
+  height: 2px;
+  width: max(0px, calc(var(--lead-length) - 16px));
+  transform-origin: left center;
+  transform: rotate(var(--lead-angle)) translateX(16px);
+  background: var(--pin-color);
+  box-shadow: 0 0 0 1px #fff9;
+  pointer-events: none;
+}
+@media (max-width: 359px), (max-height: 540px) {
+  .body-stage-actions { inset-inline: 8px; }
+  .body-stage-actions button { min-width: 38px; min-height: 38px; }
 }

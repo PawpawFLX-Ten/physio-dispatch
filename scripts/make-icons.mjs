@@ -1,4 +1,4 @@
-// 生成 PWA 图标（纯 Node，不装依赖）：纸上一个人形，腿上两枚派工标记。
+// 生成 PWA 图标（纯 Node，不装依赖）：人形和腿上的任务标记。
 // 用法：npm run icons
 import fs from "node:fs"
 import path from "node:path"
@@ -50,10 +50,10 @@ function encodePng(width, height, rgba) {
   ])
 }
 
-const BG = [243, 234, 223]
-const INK = [74, 59, 50]
-const CHIEF = [196, 92, 38]
-const MARKED = [31, 107, 74]
+const BG = [237, 243, 255]
+const INK = [22, 35, 56]
+const ACTIVE = [33, 91, 216]
+const DONE = [20, 121, 104]
 const WHITE = [255, 255, 255]
 
 const inCircle = (x, y, cx, cy, r) => (x - cx) ** 2 + (y - cy) ** 2 <= r * r
@@ -68,9 +68,9 @@ function inRound(x, y, x0, y0, x1, y1, r) {
 // fx/fy 是整个图形坐标 0..1；s 是图形占满画布的比例（遮罩图标要留边）。
 // 圆点从内往外判，先彩色圆心，再白描边。
 function shade(fx, fy) {
-  if (inCircle(fx, fy, 0.555, 0.63, 0.05)) return CHIEF
+  if (inCircle(fx, fy, 0.555, 0.63, 0.05)) return ACTIVE
   if (inCircle(fx, fy, 0.555, 0.63, 0.065)) return WHITE
-  if (inCircle(fx, fy, 0.555, 0.79, 0.036)) return MARKED
+  if (inCircle(fx, fy, 0.555, 0.79, 0.036)) return DONE
   if (inCircle(fx, fy, 0.555, 0.79, 0.049)) return WHITE
   if (inCircle(fx, fy, 0.5, 0.155, 0.078)) return INK
   if (inRound(fx, fy, 0.4, 0.25, 0.6, 0.505, 0.045)) return INK

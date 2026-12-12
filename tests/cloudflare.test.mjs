@@ -36,6 +36,22 @@ function room(t) {
   return { store, disk, run }
 }
 
+test("未建员工的云端任务图重启可还原，和老档案隔离", (t) => {
+  const disk = storage(t)
+  const store = new DurableClinicStore(disk, { authMode: "public-demo" })
+  const items = [{ targetId: "hamstring", side: "right", technique: "stretch", seconds: null, done: false, conditionId: null }]
+  const saved = JSON.parse(store.run(() => store.saveBodyTasks({ items, expectedVersion: null }), { mutating: true }).body)
+  assert.equal(saved.hosting, "cloudflare")
+  const revived = new DurableClinicStore(disk)
+  assert.deepEqual(revived.bodyTaskView().items, items)
+  assert.deepEqual(revived.state.staff, [])
+  revived.run(() => revived.setup({ deviceId: "archive", staffName: "旧名单" }), { mutating: true })
+  const loaded = new DurableClinicStore(disk).bodyTaskView()
+  assert.equal(loaded.version, saved.version)
+  assert.ok(!("staff" in loaded) && !("patients" in loaded))
+  assert.deepEqual(loaded.items, items)
+})
+
 test("云端记录拆分持久化、重建对象恢复数据与幂等令牌", (t) => {
   const { store, disk, run } = room(t)
   const patient = run(() => store.createPatient({ deviceId: "doc", name: "云端模拟患者", conditionName: "左膝" }))

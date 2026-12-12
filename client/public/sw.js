@@ -1,4 +1,4 @@
-// 治疗室派工的 service worker：
+// 人体任务图的 service worker：
 // - 人体、哈希资源、图标长期复用；应用壳单独按版本清理，更新时不重下人体
 // - 页面本身网络优先，网络不通时明确回退到上次缓存的应用壳
 // - /api 永远直连，失败就让页面明明白白报「未能保存」，绝不把没存上的操作当成功
@@ -39,7 +39,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(SHELL_CACHE)
-      // 只预取应用壳；人体模型仍在真正展开时下载。
+      // 只预取应用壳；人体模型由页面按版本加载。
       .then((cache) => cache.addAll([SHELL_URL]))
       .then(() => self.skipWaiting()),
   )
@@ -120,16 +120,4 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(resourceResponse(event))
   }
   // 其他请求直接走网络；尤其不能把缺失的 JS/CSS 回退成首页 HTML。
-})
-
-// 本机任务提醒：点击通知时优先聚焦已打开的派工页面，没有就新开。
-self.addEventListener("notificationclick", (event) => {
-  event.notification.close()
-  event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
-      const hit = list.find((client) => new URL(client.url).origin === self.location.origin)
-      if (hit) return hit.focus()
-      return self.clients.openWindow("/")
-    }),
-  )
 })

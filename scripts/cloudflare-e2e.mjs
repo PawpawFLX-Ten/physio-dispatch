@@ -8,6 +8,7 @@ import path from "node:path"
 import net from "node:net"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright-core"
+import { button, ready, shot, tapMuscle } from "./body-browser.mjs"
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clinic-cloudflare-e2e-"))
@@ -70,7 +71,7 @@ try {
 
   config.vars.AUTH_MODE = "access"
   await start(config, port, 503)
-  for (const route of ["/", "/body/knee.glb", "/api/session?deviceId=doc"]) {
+  for (const route of ["/", "/body/knee.glb", "/api/session?deviceId=doc", "/api/body-tasks?deviceId=test"]) {
     const response = await fetch(`${base}${route}`, { headers: { "cf-access-authenticated-user-email": "spoof@example.test" } })
     if (response.status !== 503) throw new Error(`缺少 Access 配置却能访问 ${route}`)
   }
@@ -147,6 +148,11 @@ try {
   const event = JSON.parse((await message)[0].data)
   if (event.origin !== "doc" || event.by !== "云端主治") throw new Error("WebSocket 变更通知不对")
   socket.close()
+  const { instanceId, date, revision, me } = await api("/api/session", null, "aide", "GET")
+  const oldBoard = await api(`/api/entries/${entryId}/items/${firstId}`, {
+    patch: { done: true }, todayBase: { instanceId, date, revision, staffId: me.id },
+  }, "aide", "PATCH")
+  if (!oldBoard.todayOnly || oldBoard.patients || oldBoard.authMode !== "public-demo") throw new Error("历史任务回包不正确")
 
   browser = await chromium.launch({ headless: true, ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}) })
   const errors = []
@@ -157,54 +163,41 @@ try {
     const page = await context.newPage()
     page.on("pageerror", (error) => errors.push(error.message))
     page.on("websocket", () => { webSockets += 1 })
-    await page.goto(base)
-    await page.getByRole("heading", { name: "今日单", exact: true }).waitFor()
-    await page.getByText("公开演示 · 无登录保护", { exact: true }).waitFor()
+    page.on("request", (req) => {
+      if (/\/api\/(session|setup|claim|staff|patients|entries)\b/.test(req.url())) errors.push(`不应读取旧身份或档案 ${req.url()}`)
+    })
+    await page.goto(deviceId === "doc" ? base : `${base}/?device=intern`)
+    await page.getByRole("heading", { name: "任务清单", exact: true }).waitFor()
+    await page.getByText(/公开演示 · 所有人可查看和修改/).waitFor()
+    if (/云端主治|云端助手|云端模拟患者|我是谁/.test(await page.locator("body").innerText())) throw new Error("任务图包含旧身份信息")
     return page
   }
-  const doctorPage = await phone("doc")
-  const aidePage = await phone("aide")
-  await aidePage.getByRole("tab", { name: /我的任务/, selected: true }).waitFor()
-  const card = aidePage.locator(`.execution-card[data-item="${firstId}"]`)
-  await card.getByText("主治指定体位", { exact: false }).waitFor()
-  await doctorPage.locator(".today-row").filter({ hasText: "云端模拟患者" }).click()
-  await doctorPage.locator('.body-stage-view[data-ready="1"]').waitFor()
-  if (await doctorPage.getByRole("button", { name: /评估|记今天/ }).count()) throw new Error("公开演示不应显示评估和今日标记入口")
-  await doctorPage.getByRole("button", { name: "多选", exact: true }).click()
-  await doctorPage.getByLabel("按名称选部位").selectOption("soleus:left")
-  await doctorPage.screenshot({ path: path.join(dir, "demo-batch.png") })
-  doctorPage.once("dialog", (dialog) => dialog.accept())
-  await doctorPage.getByRole("button", { name: "手动", exact: true }).click()
-  await doctorPage.locator(".body-batch").waitFor({ state: "detached" })
-  await doctorPage.getByRole("button", { name: "返回", exact: true }).click()
-  await doctorPage.locator(".team-load").waitFor()
-  await card.getByRole("button", { name: "看位置" }).click()
-  await aidePage.locator('.execution-teaching [data-ready="1"]').waitFor()
-  await aidePage.locator(".body-annotation circle[cx]").waitFor()
-  await aidePage.screenshot({ path: path.join(dir, "demo-location.png") })
-  await aidePage.getByRole("button", { name: "关闭", exact: true }).click()
-  const action = aidePage.waitForResponse((response) => response.request().method() === "PATCH" && response.url().endsWith(`/items/${firstId}`))
-  await card.getByRole("button", { name: "完成并下一步", exact: true }).click()
-  const board = await (await action).json()
-  if (!board.todayOnly || board.patients || board.authMode !== "public-demo") throw new Error("任务回包应精简且保留演示模式")
-  await card.waitFor({ state: "detached" })
-  await doctorPage.locator(".today-row").filter({ hasText: "云端模拟患者" }).getByText("1/2", { exact: true }).waitFor()
+  const [a, b] = await Promise.all([phone("doc"), phone("aide")])
+  await Promise.all([ready(a), ready(b)])
+  await tapMuscle(a, "quad", "right")
+  await button(b, "完成右股四头肌").click()
+  await button(a, "取消完成右股四头肌").waitFor()
+  await shot(a, dir, "demo-map")
+  await b.setViewportSize({ width: 320, height: 568 })
+  await button(b, "常见病症").click()
+  await button(b, "髌股疼痛（膝前痛）").click()
+  await button(b, "添加左膝盖任务").click()
+  await button(a, "编辑左膝盖").waitFor()
+  await shot(b, dir, "narrow-condition")
   if (webSockets < 2) throw new Error("浏览器没有使用云端 WebSocket")
-  await doctorPage.getByRole("button", { name: "设置", exact: true }).click()
-  await doctorPage.locator(".settings-sheet summary").filter({ hasText: "备份与数据" }).click()
-  await doctorPage.getByText("Cloudflare 云端备份", { exact: true }).waitFor()
-  await doctorPage.getByRole("button", { name: "查看云端备份", exact: true }).click()
-  await doctorPage.getByRole("button", { name: "恢复这份", exact: true }).first().waitFor()
-  await doctorPage.screenshot({ path: path.join(dir, "cloud-backups.png"), fullPage: true })
   if (errors.length) throw new Error(errors.join("\n"))
   await browser.close()
   browser = null
-  console.log("3 可休眠 WebSocket、双手机实时同步、云端备份界面：通过")
+  console.log("3 旧入口直达人体、不读取身份、云端 WebSocket 双向同步：通过")
 
   const exported = await api("/api/data/export", undefined, "doc", "GET")
   await stop()
   await start(config, port)
   const reopened = await api(`/api/entries/${entryId}`, undefined, "doc", "GET")
+  const map = await api("/api/body-tasks", undefined, "new-browser", "GET")
+  if (map.items.length !== 2 || !map.items[0].done || map.items[1].conditionId !== "knee" || map.version !== exported.bodyTasks.version) {
+    throw new Error("重启后任务图或版本不一致")
+  }
   if (reopened.entry.items[0].teachingView?.point.y !== teachingView.point.y) throw new Error("重启后带教标注丢失")
   if (!reopened.entry.items[0].done || reopened.entry.items[1].canExecute !== true || reopened.entry.items[0].instructions !== "先核对患者及侧别，再按已培训的步骤执行。") throw new Error("重启后数据或顺序状态丢失")
   const exportedAgain = await api("/api/data/export", undefined, "doc", "GET")

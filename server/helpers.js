@@ -1,6 +1,7 @@
 // 数据层的纯函数和公共小工具：不碰 this、不碰文件。
 import crypto from "node:crypto"
-import { DIRECTIONS, TECHNIQUES, clampDose } from "../shared/catalog.js"
+import { DIRECTIONS, TECHNIQUES, clampDose, hasSides, targetById, TARGETS } from "../shared/catalog.js"
+import { CONDITIONS, TASK_TYPES, taskKey } from "../shared/body-tasks.js"
 import {
   equipmentTypeById,
   equipmentUnitById,
@@ -45,6 +46,33 @@ export function emptyState() {
 export function normalizeSide(side) {
   if (side === "left" || side === "right") return side
   return null
+}
+
+// 清单与历史就诊数据隔离。只接收图谱里的标识和参数，不存姓名、人员或自由文本。
+export function bodyTaskItems(items) {
+  if (!Array.isArray(items) || items.length > TARGETS.length * 2) fail(400, "任务清单格式不正确")
+  const keys = new Set()
+  return items.map((row) => {
+    const target = targetById(row?.targetId)
+    if (!target || (hasSides(target) ? !normalizeSide(row.side) : row.side !== null)) fail(400, "部位或侧别不正确")
+    const key = taskKey(row)
+    if (keys.has(key)) fail(400, "同一位置已有任务")
+    keys.add(key)
+    if (!TASK_TYPES.some(({ id }) => id === row.technique) || typeof row.done !== "boolean") fail(400, "任务类型或状态不正确")
+    if (row.seconds !== null && (!Number.isInteger(row.seconds) || row.seconds < 1 || row.seconds > 7200)) fail(400, "时长应在 1 秒到 120 分钟之间")
+    const conditionId = row.conditionId ?? null
+    if (conditionId !== null && !CONDITIONS.find(({ id }) => id === conditionId)?.targets.some(([id]) => id === target.id)) {
+      fail(400, "病症与部位不对应")
+    }
+    return { targetId: target.id, side: row.side, technique: row.technique, seconds: row.seconds, done: row.done, conditionId }
+  })
+}
+
+function bodyTaskState(data) {
+  if (data.bodyTasks == null) return {}
+  const { version, items } = data.bodyTasks
+  if (typeof version !== "string" || !version || version.length > 64) fail(400, "任务版本不正确")
+  return { bodyTasks: { version, items: bodyTaskItems(items) } }
 }
 
 // 新设备字段进入工作签名：离开病人页时才能判断器械/参数/关联目标是否改过。
@@ -263,7 +291,7 @@ export function sanitizeDayEntry(entry, staffIds, authMode) {
 export function sanitizeState(data, authMode) {
   if (!data || typeof data !== "object" || Array.isArray(data)) fail(400, "这份文件不是治疗室数据")
   const staff = (Array.isArray(data.staff) ? data.staff : []).map(sanitizeStaff).filter(Boolean)
-  if (!staff.length) fail(400, "这份文件里没有名单")
+  if (!staff.length && !data.bodyTasks) fail(400, "这份文件里没有名单")
   const staffIds = new Set(staff.map((person) => person.id))
   const patients = (Array.isArray(data.patients) ? data.patients : [])
     .map((patient) => sanitizePatient(patient, staffIds))
@@ -320,7 +348,7 @@ export function sanitizeState(data, authMode) {
   }
   const lastExportAt =
     typeof data.lastExportAt === "string" && data.lastExportAt.trim() ? data.lastExportAt.trim() : null
-  return { staff, devices, patients, templates, days, lastExportAt, pairings: sanitizePairings(data.pairings) }
+  return { staff, devices, patients, templates, days, lastExportAt, pairings: sanitizePairings(data.pairings), ...bodyTaskState(data) }
 }
 
 // 磁盘读回来的数据只做「形状扶正」：不删还看得懂的历史，只补上会让读侧崩掉的洞
@@ -366,6 +394,7 @@ export function normalizeLoadedState(data, authMode) {
     }
   }
   return {
+    ...bodyTaskState(data),
     staff: data.staff.filter((row) => row && typeof row === "object"),
     devices: data.devices && typeof data.devices === "object" && !Array.isArray(data.devices) ? data.devices : {},
     patients: data.patients

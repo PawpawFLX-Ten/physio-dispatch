@@ -17,16 +17,7 @@ export const BODY_FILES = [
   "supplement-trunk-muscle.glb",
 ]
 
-export const BODY_CAMERA = {
-  fov: 34,
-  x: 0,
-  y: 0.82,
-  z: 3.05,
-  lookY: 0.82,
-}
-
-// 被浅层完全盖住、射线点不到的目标：单子上有它们时模型自动「透视」，
-// 把无关的组调淡，好看见深层的颜色和序号（不用任何人按开关）。
+// 选中深层位置时自动淡化覆盖它的组织。
 export const OCCLUDED_TARGETS = new Set([
   "iliopsoas", // 髂腰肌：藏在腹腔里
   "piriformis", // 梨状肌：被臀肌盖住
@@ -35,7 +26,8 @@ export const OCCLUDED_TARGETS = new Set([
   "fdl", // 趾长屈肌：小腿深层
   "subscapularis", // 肩胛下肌：肩胛骨深面
   "pectoralis-minor", // 胸小肌：胸大肌深面
-  "erector-spinae", // 竖脊肌胸段：被斜方肌/菱形肌盖住（README 同款说明）
+  "erector-spinae", // 竖脊肌胸段：被斜方肌/菱形肌盖住
+  "rhomboid", "levator-scap", "supraspinatus", "infraspinatus", "teres-minor",
 ])
 
 const TARGET_BY_SLUG = {

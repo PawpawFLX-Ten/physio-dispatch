@@ -58,6 +58,8 @@ function asyncRoute(handler) {
 }
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }))
+app.get("/api/body-tasks", asyncRoute(() => store.bodyTaskView()))
+app.put("/api/body-tasks", asyncRoute((req) => store.saveBodyTasks(req.body)))
 app.get("/api/session", asyncRoute((req) => store.view(String(req.query.deviceId || ""))))
 app.post("/api/setup", asyncRoute((req) => store.setup(req.body)))
 app.post("/api/claim", asyncRoute((req) => store.claim(req.body)))

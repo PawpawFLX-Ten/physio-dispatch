@@ -1,42 +1,19 @@
 import { hasSides, targetById } from "../../../../shared/catalog.js"
-import { markKey, ordersFor } from "../../../../shared/body-marks.js"
-import { formatModelOrder, painForOrder, TODAY_MODEL_LABEL_CAP } from "../../../../shared/today-marks.js"
 
-// 要治的地方：暖橙。下手：冷色深蓝——橙/蓝是色相加明度双分离，
-// 红绿色弱的眼睛也能分清「哪里要治」和「哪里下手」，不再共用绿系。
-export const CHIEF = 0xf39438
-const WORK = 0x286ee9
-const WORK_DONE = 0x9aabc4
 export const BONE = 0xf2efea
 export const MUSCLE = 0xa5b7ce
-const NODE = 0x6486a3
 
-// BodyParts3D 正面朝观察者：x<0 是患者右侧，x>0 是患者左侧。
+// BodyParts3D 正面朝观察者：x<0 是人体右侧，x>0 是人体左侧。
 export function sideOf(point, targetId) {
   if (!hasSides(targetById(targetId))) return null
   return point.x < 0 ? "right" : "left"
 }
 
-export function oppositeSide(side) {
-  if (side === "left") return "right"
-  if (side === "right") return "left"
-  return null
-}
-
 export function restingColor(targetId, tissue) {
   const target = targetById(targetId)
-  if (!target) return tissue === "bone" ? BONE : MUSCLE
-  if (target.kind === "node") return NODE
-  if (target.kind === "site" && tissue === "bone") return 0xf2d2af
-  if (tissue === "bone") return BONE
-  return MUSCLE
-}
-
-export function hexForRole(role, baseHex) {
-  if (role === "chief") return CHIEF
-  if (role === "work") return WORK
-  if (role === "workDone") return WORK_DONE
-  return baseHex
+  if (target?.kind === "node") return 0x6486a3
+  if (target?.kind === "site" && tissue === "bone") return 0xf2d2af
+  return tissue === "bone" ? BONE : MUSCLE
 }
 
 export function roundPoint(vector) {
@@ -47,48 +24,16 @@ export function roundPoint(vector) {
   }
 }
 
-export function painLabelKeys(markers, state, painMap, painKeys) {
-  const ranked = []
-  for (const entry of markers) {
-    const key = markKey(entry.id, entry.side)
-    const order = ordersFor(entry.id, entry.side, state)
-    let rank = null
-    for (const n of order) {
-      // 只认「疼痛标记真正属于这个目标」的序号；关联肌肉共享的序号不算。
-      if (painKeys?.[n] !== key) continue
-      if (painForOrder(painMap, n) == null) continue
-      rank = rank == null ? n : Math.min(rank, n)
-    }
-    if (rank == null) continue
-    ranked.push({ key, rank })
-  }
-  ranked.sort((a, b) => a.rank - b.rank || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-  const keys = new Set()
-  for (const row of ranked) {
-    if (keys.size >= TODAY_MODEL_LABEL_CAP) break
-    keys.add(row.key)
-  }
-  return keys
-}
+const posterior = new Set([
+  "lumbar", "hamstring", "glute", "glute-med", "soleus", "gastroc", "chengshan", "piriformis",
+  "popliteus", "tib-posterior", "fdl", "trapezius", "erector-spinae", "levator-scap", "rhomboid",
+  "supraspinatus", "infraspinatus", "teres-minor", "teres-major", "triceps-brachii", "forearm-extensors",
+])
+const lateral = new Set(["itband", "shoulder", "fibularis", "serratus", "glute-med", "obliquus-externus"])
 
-export function paintOrderLabel(label, order, role, painMap, allowPain, painKeys, markerKey) {
-  const nodes = []
-  let anyPain = false
-  order.forEach((n, index) => {
-    if (index) nodes.push(document.createTextNode(" "))
-    const pain = allowPain && painKeys?.[n] === markerKey ? painForOrder(painMap, n) : null
-    if (pain == null) {
-      nodes.push(document.createTextNode(String(n)))
-    } else {
-      const span = document.createElement("span")
-      span.className = "body-pain-num"
-      span.textContent = formatModelOrder(n, pain)
-      nodes.push(span)
-      anyPain = true
-    }
-  })
-  label.element.replaceChildren(...nodes)
-  label.element.className = ["body-stage-label", role === "workDone" ? "is-done" : "", anyPain ? "has-pain" : ""]
-    .filter(Boolean)
-    .join(" ")
+export function taskView({ targetId, side }) {
+  const back = posterior.has(targetId)
+  const angle = (side === "left" ? -1 : 1) * .92
+  const yaw = (back ? Math.PI : 0) + (lateral.has(targetId) ? (back ? -angle : angle) : 0)
+  return { yaw }
 }

@@ -1,9 +1,9 @@
 import PinYin from "tiny-pinyin"
 
-// 病人名、目标名都是稳定字符串，解析一次就够，别每个按键重来。
+// 部位名是稳定字符串，解析一次就够，别每个按键重来。
 const initialsCache = new Map()
 
-// 拼音首字母，比如「王阿姨」→「way」。搜名字时汉字和首字母都能命中。
+// 拼音首字母，比如「臀中肌」→「tzj」。
 export function initialsOf(text) {
   const key = String(text)
   const hit = initialsCache.get(key)
