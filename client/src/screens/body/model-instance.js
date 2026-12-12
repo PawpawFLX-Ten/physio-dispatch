@@ -13,6 +13,7 @@ export function instantiateBodyBlueprint(blueprint, figure, { createLabel = crea
   const geometries = new Set()
   const materials = new Set()
   const batchedMeshes = []
+  const levels = []
   const markers = []
   const pickMeshes = []
   const labelAnchors = new Map()
@@ -46,16 +47,21 @@ export function instantiateBodyBlueprint(blueprint, figure, { createLabel = crea
 
     function mountGroup(group, material, base) {
       if (!group.pieces.length) return
+      const reduced = blueprint.motion ? group.pieces.map(({ geometry }) => blueprint.motion.get(geometry)) : []
       const batched = new BatchedMesh(
         group.pieces.length,
-        group.vertexCount,
-        Math.max(group.indexCount, 1),
+        group.vertexCount + reduced.reduce((sum, g) => sum + g.attributes.position.count, 0),
+        Math.max(group.indexCount, 1) + reduced.reduce((sum, g) => sum + g.index.count, 0),
         material,
       )
       for (const piece of group.pieces) {
         const geometryId = batched.addGeometry(piece.geometry)
         const instanceId = batched.addInstance(geometryId)
         batched.setMatrixAt(instanceId, piece.matrix)
+        if (reduced.length) {
+          const motionId = batched.addGeometry(reduced[instanceId])
+          levels.push({ batched, instanceId, geometryId, motionId })
+        }
       }
       batched.computeBoundingSphere()
       batched.userData.targetId = group.targetId
@@ -105,7 +111,12 @@ export function instantiateBodyBlueprint(blueprint, figure, { createLabel = crea
       labelAnchors.set(key, label)
     }
 
-    return { boneMat, muscleMat, markers, pickMeshes, labelAnchors, contextMeshCount, batchedMeshes, dispose }
+    function setMotionDetail(moving) {
+      for (const { batched, instanceId, geometryId, motionId } of levels) {
+        batched.setGeometryIdAt(instanceId, moving ? motionId : geometryId)
+      }
+    }
+    return { boneMat, muscleMat, markers, pickMeshes, labelAnchors, contextMeshCount, batchedMeshes, setMotionDetail, dispose }
   } catch (error) {
     dispose()
     throw error

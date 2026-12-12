@@ -49,7 +49,7 @@ await runBrowser("workflow", async ({ phone, dir, load }) => {
   assert.equal(await button(a, "撤销").count(), 0)
   a.once("dialog", (dialog) => dialog.accept())
   await button(a, "清空任务").click()
-  await b.getByText("点肌肉，选任务或看演示").waitFor()
+  await b.getByText("轻点肌肉选择 · 长按看深层").waitFor()
   await button(a, "撤销").click()
   await button(b, "取消完成右肩胛下肌").waitFor()
   await b.reload()

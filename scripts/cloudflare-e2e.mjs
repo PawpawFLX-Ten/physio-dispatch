@@ -168,7 +168,7 @@ try {
     })
     await page.goto(deviceId === "doc" ? base : `${base}/?device=intern`)
     await page.getByRole("heading", { name: "任务清单", exact: true }).waitFor()
-    await page.getByText(/公开演示 · 所有人可查看和修改/).waitFor()
+    await page.getByText(/公开演示 · 共享可编辑，仅用虚构数据/).waitFor()
     if (/云端主治|云端助手|云端模拟患者|我是谁/.test(await page.locator("body").innerText())) throw new Error("任务图包含旧身份信息")
     return page
   }

@@ -5,6 +5,8 @@ import { BODY_VERSION } from "../../../../shared/body-assets.js"
 import { createLimiter, downloadBytes } from "../../../../shared/body-download.js"
 import { createBodyBlueprintLoader } from "./model-blueprint.js"
 import { createPromiseCache } from "./promise-cache.js"
+import { motionGeometries } from "./motion-lod.js"
+import motionUrl from "./motion-lod.bin?url"
 
 const gltfCache = createPromiseCache()
 const sharedLoader = new GLTFLoader()
@@ -65,8 +67,15 @@ const loadBlueprint = createBodyBlueprintLoader(async (version) => {
   return models
 })
 
+const motionCache = createPromiseCache()
 export function loadBodyBlueprint(onProgress) {
-  const pending = loadBlueprint(BODY_VERSION)
+  // 运动索引是可选加速项，失败或版本不匹配仍能使用完整模型。
+  const pending = motionCache(BODY_VERSION, async () => {
+    const indices = fetch(motionUrl, { signal: AbortSignal.timeout?.(8000) })
+      .then((response) => response.ok ? response.arrayBuffer() : null).catch(() => null)
+    const blueprint = await loadBlueprint(BODY_VERSION)
+    return { ...blueprint, motion: motionGeometries(blueprint, await indices) }
+  })
   // 蓝图本身同航共享；每个挂载仍各自观察文件完成数，后进页面不会卡在 0/15。
   let loaded = 0
   for (const file of BODY_FILES) {

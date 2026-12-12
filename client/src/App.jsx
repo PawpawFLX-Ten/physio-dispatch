@@ -8,6 +8,7 @@ import { Icon } from "./components/Icon.jsx"
 import { ConditionPicker, Sides, TargetPicker, TaskEditor } from "./screens/TaskSheets.jsx"
 import { MuscleMenu } from "./screens/MuscleMenu.jsx"
 import { StretchPanel } from "./screens/StretchPanel.jsx"
+import { CHAINS, chainMotion } from "./screens/body/chains.js"
 import { MUSCLES, motionFor, motionName, muscleFor } from "./screens/body/movements.js"
 import { taskView } from "./screens/body/presentation.js"
 
@@ -29,13 +30,13 @@ function TaskList({ items, selected, saving, undo, onSearch, onSelect, onEdit, o
   return (
     <section className="panel task-panel" aria-label="任务清单">
       <div className="panel-head">
-        <h2>任务清单</h2>
+        <h2 aria-label="任务清单">任务</h2>
         {!!items.length && <span className="task-count">{items.filter((item) => item.done).length}/{items.length}</span>}
         <div className="panel-tools">
           {saving && <span className="saving" role="status">保存中</span>}
           {undo && <button className="tool-button" aria-label="撤销" title="撤销" onClick={undo}><Icon name="undo" size={18} /></button>}
           {!!items.length && <button className="tool-button" aria-label="清空任务" title="清空任务" onClick={onClear}><Icon name="trash" size={18} /></button>}
-          <button className="tool-button add-task" onClick={onSearch}><Icon name="search" size={17} /> 按名称添加</button>
+          <button className="tool-button add-task" aria-label="按名称添加" onClick={onSearch}><Icon name="search" size={17} /> 找部位</button>
         </div>
       </div>
       {items.length ? (
@@ -62,10 +63,7 @@ function TaskList({ items, selected, saving, undo, onSearch, onSelect, onEdit, o
           })}
         </ol>
       ) : (
-        <div className="empty-tasks">
-          <strong>点肌肉，选任务或看演示</strong>
-          <span>拖动旋转 · 双指缩放</span>
-        </div>
+        <div className="empty-tasks">轻点肌肉选择 · 长按看深层</div>
       )}
     </section>
   )
@@ -76,8 +74,8 @@ function ConditionPanel({ spots, items, selected, onSelect, onAdd, ready }) {
   return (
     <section className="panel condition-panel">
       <div className="panel-head">
-        <h2>相关部位 · {spots.length}</h2>
-        <small>解剖关联，不作诊断</small>
+        <h2>相关部位</h2>
+        <small>仅示解剖关联</small>
       </div>
       <div className="condition-rows" ref={list}>
         {spots.map((spot, i) => {
@@ -92,7 +90,7 @@ function ConditionPanel({ spots, items, selected, onSelect, onAdd, ready }) {
               </button>
               <button type="button" className={`tool-button${added ? " added" : ""}`} disabled={!ready || added}
                 aria-label={`${added ? "已添加" : "添加"}${title}任务`} onClick={() => onAdd(spot)}>
-                <Icon name={added ? "check" : "add"} size={16} /> {added ? "已添加" : "任务"}
+                <Icon name={added ? "check" : "add"} size={19} />
               </button>
             </div>
           )
@@ -133,14 +131,15 @@ export default function App() {
   const [focus, setFocus] = useState(null)
   const [taskPose, setTaskPose] = useState(null)
   const rig = useRef(null)
-  const animate = useCallback((amount) => rig.current?.animate(amount), [])
+  const player = useRef(null)
+  const animate = useCallback((amount, returning) => rig.current?.animate(amount, returning), [])
   const selected = items.find((item) => taskKey(item) === selection)
   const quickItem = quick && items.find((item) => taskKey(item) === taskKey(quick))
   const spots = useMemo(() => condition ? conditionSpots(condition, side) : EMPTY, [condition, side])
   const mapPose = useMemo(() => condition && sideView(condition.view, side), [condition, side])
   const view = movement?.action.view
   const yaw = movement?.yaw
-  const activeSide = movement?.side ?? side
+  const activeSide = movement?.chain ? "left" : movement?.side ?? side
   const motionPose = useMemo(() => view && sideView({ ...view, yaw }, activeSide), [view, yaw, activeSide])
   const dismiss = useCallback(() => setQuick(null), [])
   function showCondition(next) {
@@ -157,7 +156,12 @@ export default function App() {
     setSheet(null)
     setMovement(motionFor(muscleFor(spot.targetId), spot.side || activeSide, direction, movement?.action.id, movement?.linked))
   }
+  function showChain(action, focus) {
+    dismiss()
+    setMovement(chainMotion(action, focus))
+  }
   function updateMotion(change) {
+    if (movement.chain) return showChain(movement.action, change.focus)
     const { targetId, side, direction, actionId, linked } = { ...movement, actionId: movement.action.id, ...change }
     setMovement(motionFor(targetId, side, direction, actionId, linked))
   }
@@ -181,8 +185,7 @@ export default function App() {
     if (!stay) locate(spot)
     else setSelection(key)
   }
-  function pick(targetId, pickedSide, point) {
-    const spot = { targetId, side: pickedSide, ...point }
+  function pick(spot) {
     if (condition && !movement) setFocus(taskKey(spot))
     setQuick(spot)
   }
@@ -219,14 +222,26 @@ export default function App() {
   const fromMap = movement && condition
   return (
     <main className={`workspace mode-${mode}${!items.length ? " is-empty" : ""}`}>
-      {demo && <aside className="public-demo-banner">公开演示 · 所有人可查看和修改，仅限虚构数据</aside>}
+      {demo && <aside className="public-demo-banner">公开演示 · 共享可编辑，仅用虚构数据</aside>}
       <header className="workspace-header">
         {!condition && !movement ? (
           <>
             <h1>人体任务图</h1>
-            <button className="tool-button" onClick={() => setSheet("conditions")}><Icon name="book" size={18} />常见病症</button>
-            <button className="tool-button" onClick={() => preview(selected || { targetId: "quad" },
-              selected?.technique === "exercise" ? "shorten" : "lengthen")}><Icon name="play" size={18} />肌肉演示</button>
+            <button className="tool-button" aria-label="常见病症" onClick={() => setSheet("conditions")}><Icon name="book" size={18} />病症</button>
+            <button className="tool-button" aria-label="肌肉演示" onClick={() => preview(selected || { targetId: "quad" },
+              selected?.technique === "exercise" ? "shorten" : "lengthen")}><Icon name="play" size={18} />肌肉</button>
+            <button className="tool-button" onClick={() => showChain(CHAINS[0])}><Icon name="chain" size={18} />全身联动</button>
+          </>
+        ) : movement?.chain ? (
+          <>
+            <button className="tool-button back" aria-label={fromMap ? "返回病症" : "返回任务"} onClick={() => setMovement(null)}>
+              <Icon name="back" />{fromMap ? "病症" : "任务"}
+            </button>
+            <div className="side-switch chain-switch" role="group" aria-label="全身联动">
+              {CHAINS.map((action) => (
+                <button key={action.id} aria-pressed={movement.action === action} onClick={() => showChain(action)}>{action.name}</button>
+              ))}
+            </div>
           </>
         ) : (
           <>
@@ -264,15 +279,16 @@ export default function App() {
           <Suspense fallback={<div className="stage-message">正在打开人体…</div>}>
             <BodyStage ref={rig} items={condition ? spots : items} mapping={Boolean(condition)}
               selected={quick ? taskKey(quick) : condition ? focus : selected && selection} pose={motionPose || mapPose || taskPose}
-              onPick={pick} movement={movement}>
+              onPick={pick} movement={movement} player={player}>
               {quick && <MuscleMenu spot={quick} item={quickItem} ready={Boolean(board)} onClose={dismiss}
                 onChoose={choose} onMotion={(direction) => preview(quick, direction)}
+                onPeel={() => { rig.current.peel(quick); dismiss() }} onChain={movement?.chain ? null : showChain}
                 onEdit={() => { dismiss(); setSheet({ edit: quickItem }) }} onDelete={() => remove(quickItem)} />}
             </BodyStage>
           </Suspense>
         </ErrorBoundary>
         {movement ? (
-          <StretchPanel key={movement.key} movement={movement} onChange={updateMotion} onAmount={animate} ready={Boolean(board)}
+          <StretchPanel key={movement.key} ref={player} movement={movement} onChange={updateMotion} onAmount={animate} ready={Boolean(board)}
             suspended={Boolean(quick || sheet)} existing={items.some((item) => taskKey(item) === taskKey(movement))}
             onAdd={() => {
               setMovement(null)

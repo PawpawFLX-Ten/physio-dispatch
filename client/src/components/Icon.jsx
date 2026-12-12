@@ -20,6 +20,9 @@ const paths = {
   moveDown: "M12 4v16m-6-6 6 6 6-6",
   lengthen: "M2 12h20M7 7l-5 5 5 5m10-10 5 5-5 5",
   shorten: "M1 12h8M4 7l5 5-5 5m19-5h-8m5-5-5 5 5 5",
+  layers: "m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5",
+  chain: "M8 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm14 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm-7 11a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM8 7h8M6.5 9.6l4 5.8m3 0 4-5.8",
+  stable: "M3 12h18M6 7v10M18 7v10",
 }
 
 export function Icon({ name, size = 20 }) {

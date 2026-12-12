@@ -59,7 +59,6 @@ export function TargetPicker({ initialSide, items, onPick, onClose }) {
 export function ConditionPicker({ onPick, onClose }) {
   return (
     <Sheet title="常见病症" onClose={onClose}>
-      <p className="muted">选择一个主题，查看相关部位在人体上的位置。</p>
       <div className="picker-list">
         {CONDITIONS.map((condition) => (
           <button type="button" key={condition.id} onClick={() => onPick(condition)}>

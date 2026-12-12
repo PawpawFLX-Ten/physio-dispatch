@@ -1,6 +1,6 @@
 /* global document, Image, OffscreenCanvas */
 import assert from "node:assert/strict"
-import { button, drawn, ready, runBrowser, shot, tapMuscle } from "./body-browser.mjs"
+import { button, drawn, musclePoint, ready, runBrowser, shot, tapMuscle, touchInput } from "./body-browser.mjs"
 import { ACTIONS, MUSCLES } from "../client/src/screens/body/movements.js"
 
 // 取抬腿后偏离直立大腿的真实橙色像素。用原姿势的射线会点空或选中另一块组织。
@@ -29,12 +29,35 @@ async function tapRaisedLeg(page, canvas) {
   await page.touchscreen.tap(x, y)
 }
 
+// 从屏幕上的蓝点起拖，使用触摸事件而非写入进度条。每次从当前位置正向或反向走轨迹。
+async function dragHandle(page, touch, target, index = 0) {
+  await drawn(page)
+  const line = page.locator(".motion-guide polyline:visible").nth(index)
+  const { start, points } = await line.evaluate((el, t) => {
+    const rect = el.ownerSVGElement.getBoundingClientRect()
+    const dot = el.nextElementSibling
+    const start = { x: rect.left + dot.cx.baseVal.value, y: rect.top + dot.cy.baseVal.value }
+    const points = Array.from(el.points, (p) => ({ x: rect.left + p.x, y: rect.top + p.y }))
+    const from = Math.round(Number(document.querySelector('input[type="range"]').value) / 1000 * (points.length - 1))
+    const to = Math.round(t * (points.length - 1))
+    return { start, points: Array.from({ length: 5 }, (_, i) => points[Math.round(from + (i + 1) * (to - from) / 5)]) }
+  }, target)
+  await touch("touchStart", start)
+  for (const point of points) await touch("touchMove", point)
+  await touch("touchEnd")
+  await drawn(page)
+  const amount = Number(await page.getByRole("slider").inputValue()) / 1000
+  assert.ok(Math.abs(amount - target) < .04, `手指拖到 ${target}，实际 ${amount}`)
+  assert.equal(await page.getByRole("dialog").count(), 0)
+}
+
 await runBrowser("motion", async ({ phone, load, dir }) => {
   const page = await phone({ reducedMotion: "reduce" })
   await ready(page)
   const click = (name) => button(page, name).click()
   const muscle = page.getByLabel("演示肌肉")
   const camera = () => page.locator(".body-stage-view").getAttribute("data-camera")
+  const touch = await touchInput(page)
   await click("放大")
   const original = await camera()
   await tapMuscle(page, "quad")
@@ -48,8 +71,25 @@ await runBrowser("motion", async ({ phone, load, dir }) => {
     await slider.press(key)
     await slider.blur()
     await drawn(page)
-    return canvas.screenshot()
+    // 对比三维画面本身，排除盖在 canvas 上的 SVG 虚线、蓝点阴影及提示。
+    return canvas.screenshot({ style: ".motion-guide, .drag-hint { visibility: hidden !important }" })
   }
+  await drawn(page)
+  const localView = await camera()
+  await dragHandle(page, touch, .75)
+  assert.equal(await camera(), localView, "抓住脚踝屈膝时不应转动画布")
+  await shot(page, dir, "knee-drag")
+  await touch("touchStart", await musclePoint(page, "quad"))
+  await button(page, "恢复上一层").filter({ hasText: "左股四头肌" }).waitFor()
+  await touch("touchEnd")
+  await click("恢复上一层")
+  await dragHandle(page, touch, .25)
+  await touch("touchStart", { x: 35, y: 188 })
+  await touch("touchMove", { x: 97, y: 188 })
+  await touch("touchEnd")
+  assert.notEqual(await camera(), localView, "拖空白处应旋转视角")
+  assert.ok(Math.abs(Number(await slider.inputValue()) - 250) < 40)
+  await click("复位")
   await pose("End")
   await shot(page, dir, "quad")
   await click("全身")
@@ -94,6 +134,40 @@ await runBrowser("motion", async ({ phone, load, dir }) => {
   }
   assert.equal((await load()).version, null)
   console.log(`2 减少动态效果、${ACTIONS.length} 组正反动作画布变化、拖动与无损复位：通过`)
+  await click("返回任务")
+  await click("复位")
+  await click("全身联动")
+  await dragHandle(page, touch, 1)
+  await page.getByRole("heading", { name: "下蹲" }).waitFor()
+  await page.getByText("拉长制动").waitFor()
+  await shot(page, dir, "squat")
+  await click("股四头肌")
+  await page.getByText("股四头肌控制屈膝速度").waitFor()
+  assert.ok(Number(await slider.inputValue()) > 960, "聚焦肌肉时应保留深蹲姿势")
+  await dragHandle(page, touch, .6)
+  await page.getByText("股四头肌伸直膝关节").waitFor()
+  await page.getByText("缩短驱动").waitFor()
+  await shot(page, dir, "stand")
+  await click("髋铰链")
+  await dragHandle(page, touch, 1)
+  await shot(page, dir, "hinge")
+  await click("竖脊肌")
+  await page.getByText("竖脊肌帮助保持脊柱姿态").waitFor()
+  await click("双臂上举")
+  await dragHandle(page, touch, 1, 1)
+  await page.getByText("缩短驱动").waitFor()
+  await shot(page, dir, "reach")
+  await dragHandle(page, touch, .5)
+  await page.getByText("拉长制动").waitFor()
+  await shot(page, dir, "lower")
+  await click("返回任务")
+  await tapMuscle(page, "quad")
+  await click("全身联动：深蹲")
+  await page.getByText("股四头肌控制屈膝速度").waitFor()
+  assert.equal((await load()).version, null)
+  await click("返回任务")
+  await click("肌肉演示")
+  console.log("2b 拖脚踝、空白旋转、演示中分层、三组全身动作与反向肌群切换：通过")
   await muscle.selectOption("quad")
   await button(page, "右侧").click()
   await button(page, "播放").click()

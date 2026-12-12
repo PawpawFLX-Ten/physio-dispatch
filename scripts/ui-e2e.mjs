@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { button, ready, runBrowser, shot, tapMuscle } from "./body-browser.mjs"
+import { button, drawn, musclePoint, ready, runBrowser, shot, tapMuscle, touchInput } from "./body-browser.mjs"
 
 await runBrowser("ui", async ({ phone, load, dir }) => {
   const page = await phone()
@@ -8,6 +8,34 @@ await runBrowser("ui", async ({ phone, load, dir }) => {
   await ready(page)
   assert.doesNotMatch(await page.locator("body").innerText(), /医师|实习生|身份|我是谁|派工|团队/)
   await shot(page, dir, "empty")
+  const touch = await touchInput(page)
+  const chest = await musclePoint(page, "pectoralis-minor")
+  const canvas = page.locator("canvas")
+  const original = await canvas.screenshot()
+  const press = async (expected) => {
+    await touch("touchStart", chest)
+    await button(page, "恢复上一层").filter({ hasText: expected }).waitFor()
+    await touch("touchEnd")
+    await drawn(page)
+    assert.equal(await page.getByRole("dialog").count(), 0, "长按抬手不能再弹菜单")
+  }
+  await press("左胸大肌")
+  const exposed = await canvas.screenshot()
+  assert(!exposed.equals(original))
+  await shot(page, dir, "peel")
+  await press("左胸小肌")
+  assert(!exposed.equals(await canvas.screenshot()))
+  await click("恢复上一层")
+  await drawn(page)
+  assert(exposed.equals(await canvas.screenshot()), "逐层恢复应精确还原上一层")
+  await tapMuscle(page, "pectoralis-minor")
+  await page.getByRole("dialog", { name: "左胸小肌" }).waitFor()
+  await click("隐藏这层肌肉")
+  await click("恢复全部肌肉")
+  await drawn(page)
+  assert(original.equals(await canvas.screenshot()), "恢复全部后表层仍应可见")
+  assert.equal((await load()).version, null)
+  console.log("0 同一点依次长按胸大肌、胸小肌，穿透点选、逐层和全部恢复：通过")
   await tapMuscle(page, "quad")
   const menu = page.locator(".muscle-menu")
   await page.getByRole("dialog", { name: "左股四头肌" }).waitFor()

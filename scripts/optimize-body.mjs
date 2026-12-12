@@ -107,3 +107,4 @@ fs.writeFileSync(
 )
 console.log(`shared/body-assets.js 版本号 ${stamp}`)
 console.log(`合计 ${Math.round(beforeBytes / 1024)}KB -> ${Math.round(afterBytes / 1024)}KB`)
+await import("./build-motion-lod.mjs")

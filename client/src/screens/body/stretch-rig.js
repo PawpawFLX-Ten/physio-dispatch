@@ -2,6 +2,7 @@ import {
   Box3, FramebufferTexture, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, ShaderMaterial,
   Vector2, Vector3, Vector4, WebGLRenderTarget,
 } from "three"
+import { chainPose, jointSetup } from "./kinematics.js"
 
 // 默认帧缓冲已经完成色彩转换与透明混合，原样回放 RGBA，避免再次转成 sRGB。
 function captureBackground(renderer) {
@@ -18,6 +19,44 @@ function captureBackground(renderer) {
   layer.renderOrder = -1
   return { layer, texture }
 }
+
+// 关节附近只有软组织做混合，独立骨块按烘焙后的中心选取一个刚体矩阵。
+const skin = `
+uniform mat4 shin, thigh, trunk, chest, leftBlade, rightBlade, leftArm, rightArm;
+uniform bool chain;
+uniform int region;
+mat4 blendParts(mat4 a, mat4 b, float t) { return a * (1. - t) + b * t; }
+mat4 segment(vec3 pos, vec3 center) {
+  float x = abs(center.x), y = center.y;
+  mat4 arm = center.x > 0. ? leftArm : rightArm;
+  mat4 blade = center.x > 0. ? leftBlade : rightBlade;
+  if (isBone) {
+    if (x > .16 && y > .6) return arm;
+    if (y < .1) return mat4(1.);
+    if (y < .44) return shin;
+    if (y < .8) return thigh;
+    if (y < 1.12) return trunk;
+    if (x > .096 && y > 1.30 && y < 1.34) return blade;
+    if (x > .073 && y > 1.37 && y < 1.39)
+      return blendParts(chest, blade, smoothstep(.01, .15, abs(pos.x)));
+    return chest;
+  }
+  if (region == 1) {
+    mat4 lower = blendParts(mat4(1.), shin, smoothstep(.045, .139, pos.y));
+    mat4 leg = blendParts(lower, thigh, smoothstep(.358, .521, pos.y));
+    return blendParts(leg, trunk, smoothstep(.765, .93, pos.y));
+  }
+  if (region == 2) return arm;
+  if (region == 3) {
+    mat4 girdle = blendParts(chest, blade, smoothstep(.032, .133, abs(pos.x)));
+    return blendParts(girdle, arm, smoothstep(.147, .211, abs(pos.x)));
+  }
+  if (region == 4) return blendParts(chest, blade, smoothstep(.025, .123, abs(pos.x)));
+  // 前锯肌起于肋骨，仅肩胛骨内侧缘附近随肩胛上旋。
+  if (region == 5) return blendParts(chest, blade, smoothstep(1.17, 1.34, pos.y) * (1. - smoothstep(-.11, -.036, pos.z)));
+  return blendParts(trunk, chest, smoothstep(1.01, 1.23, pos.y));
+}
+`
 
 // 在归一化的身体坐标内旋转，左右侧共用一套关节定义。肌腹中段随动作轻微收窄或鼓起，
 // 两端逐渐回到原网格；不把骨骼或整条肢体拉伸。只是示意，并非肌纤维长度计算。
@@ -36,6 +75,10 @@ const transform = `
       vec3 delta = (rel - 1.43 * axial) * (belly.w * phase * section);
       batchingMatrix[3].xyz += delta / fit.w;
     }
+    if (chain) {
+      mat4 part = segment(pos, batchingMatrix[3].xyz * fit.w + fit.xyz);
+      batchingMatrix = part * batchingMatrix;
+    } else {
     // 肩旋转先将肘固定在屈曲位，前臂作为可见的转向参照。
     if (bentElbow && ramp.w == 0.) {
       float bendWeight = isBone ? step(batchingMatrix[3].y * fit.w + fit.y, 1.095)
@@ -54,6 +97,7 @@ const transform = `
     vec3 pivot = (origin - fit.xyz) / fit.w;
     batchingMatrix = mat4(rot) * batchingMatrix;
     batchingMatrix[3].xyz += pivot - rot * pivot + slide * weight / fit.w;
+    }
   }
 #endif
 `
@@ -98,6 +142,8 @@ const RAMPS = { rigid: [0, 0, 0, 0], down: [0, 1, 0, -1], up: [0, 1, 0, 1], out:
 
 export function bindStretchRig(instance, blueprint) {
   const { shift, scale } = blueprint
+  const fit = new Matrix4().makeScale(scale, scale, scale).setPosition(shift)
+  const inverse = fit.clone().invert()
   const uniform = {
     fit: { value: new Vector4(shift.x, shift.y, shift.z, scale) },
     origin: { value: new Vector3() },
@@ -107,14 +153,18 @@ export function bindStretchRig(instance, blueprint) {
     animated: { value: false },
     bentElbow: { value: false },
     phase: { value: 0 },
+    chain: { value: false },
   }
+  for (const key of Object.keys(chainPose("squat", 0))) uniform[key] = { value: new Matrix4() }
   const matrix = new Matrix4()
   const box = new Box3()
   const batches = instance.batchedMeshes.map((mesh) => {
     const { material } = mesh
+    const id = mesh.userData.targetId
     const local = {
       ramp: { value: new Vector4() }, belly: { value: new Vector4() }, fiber: { value: new Vector4() },
       isBone: { value: mesh.userData.tissue === "bone" },
+      region: { value: LEG.has(id) ? 1 : ARM.has(id) ? 2 : SHOULDER.has(id) ? 3 : id === "serratus" ? 5 : SCAPULA.has(id) ? 4 : 0 },
     }
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniform, local)
@@ -124,6 +174,7 @@ export function bindStretchRig(instance, blueprint) {
         uniform vec2 blendBand;
         uniform float phase;
         uniform bool animated, bentElbow, isBone;
+        ${skin}
         ${shader.vertexShader.replace("#include <batching_vertex>", `#include <batching_vertex>\n${transform}`)}
       `
     }
@@ -146,28 +197,51 @@ export function bindStretchRig(instance, blueprint) {
   })
 
   function prepare(movement) {
-    const { action, side, actors } = movement
-    const sign = side === "left" ? 1 : -1
-    const [x, y, z] = action.pivot
-    uniform.origin.value.set(x * sign, y, z)
-    uniform.bentElbow.value = action.id === "shoulder-turn"
-    uniform.blendBand.value.fromArray(action.blend)
-    const axis = uniform.axis.value
-    if (action.axis === "z") axis.set(0, 0, sign, 0)
-    else if (action.id === "shoulder-turn") axis.set(-.2, Math.sqrt(.96) * sign, 0, 0)
-    else if (action.axis === "y") axis.set(0, sign, 0, 0)
-    else axis.set(1, 0, 0, 0)
+    const { action, actors, chain } = movement
+    uniform.chain.value = Boolean(chain)
+    if (!chain) {
+      const { origin, axis } = jointSetup(movement)
+      uniform.origin.value.copy(origin)
+      uniform.bentElbow.value = action.id === "shoulder-turn"
+      uniform.blendBand.value.fromArray(action.blend)
+      uniform.axis.value.set(axis.x, axis.y, axis.z, 0)
+    }
     for (const batch of batches) {
       const { mesh, parts, local } = batch
       const { targetId, side: partSide, tissue } = mesh.userData
       const actor = tissue === "muscle" && actors.find((item) => item.targetId === targetId && item.side === partSide)
-      local.belly.value.w = actor ? (actor.direction === "shorten" ? .16 : -.16) : 0
+      batch.actor = Boolean(actor)
+      const bulge = chain ? .09 : .16
+      local.belly.value.w = !actor || actor.direction === "steady" ? 0 : actor.direction === "shorten" ? bulge : -bulge
       for (const part of parts) {
+        if (chain) {
+          part.moving = action.id === "reach" ? part.max > 1 || ARM.has(targetId) || (tissue === "bone" && Math.abs(part.x) > .16 && part.y > .6)
+            : tissue !== "bone" || part.y > .1
+          continue
+        }
         const band = bandFor(part, mesh.userData, movement)
         part.moving = !!(band || actor)
         if (part.moving) local.ramp.value.fromArray(RAMPS[band || "down"])
       }
     }
+  }
+
+  function positionFor(movement, amount) {
+    if (movement.chain) {
+      const pose = chainPose(movement.action.id, amount)
+      for (const [key, transform] of Object.entries(pose)) {
+        uniform[key].value.multiplyMatrices(inverse, transform).multiply(fit)
+      }
+      uniform.phase.value = amount
+      return
+    }
+    const [start, end] = movement.range
+    const position = start + (end - start) * amount
+    const sliding = movement.action.axis === "slide"
+    const slide = sliding ? position : 0
+    uniform.slide.value.set(slide * (movement.side === "left" ? .38 : -.38), 0, slide)
+    uniform.axis.value.w = sliding ? 0 : position
+    uniform.phase.value = movement.action.reverse || movement.forward ? amount : amount - 1
   }
 
   function showLayer(moving) {
@@ -190,6 +264,7 @@ export function bindStretchRig(instance, blueprint) {
   // 把半透明背景留在 GPU，只在换视角或动作时重画；播放和拖进度只重画活动肢段。
   let backdrop = null
   let lastMotion = null
+  let lightweight = false
   let dirty = true
   function dropBackdrop() {
     if (!backdrop) return
@@ -199,7 +274,12 @@ export function bindStretchRig(instance, blueprint) {
     backdrop.texture.dispose()
     backdrop = null
   }
-  function render(renderer, scene, camera, movement, amount) {
+  function render(renderer, scene, camera, movement, amount, fast) {
+    if (lightweight !== fast) {
+      lightweight = fast
+      instance.setMotionDetail(fast)
+      dirty = true
+    }
     if (movement !== lastMotion) {
       lastMotion = movement
       if (movement) prepare(movement)
@@ -226,20 +306,14 @@ export function bindStretchRig(instance, blueprint) {
         showLayer(true)
         dirty = false
       }
-      const [start, end] = movement.range
-      const position = start + (end - start) * amount
-      const sliding = movement.action.axis === "slide"
-      const slide = sliding ? position : 0
-      uniform.slide.value.set(slide * (movement.side === "left" ? .38 : -.38), 0, slide)
-      uniform.axis.value.w = sliding ? 0 : position
-      uniform.phase.value = movement.action.reverse || movement.forward ? amount : amount - 1
+      positionFor(movement, amount)
     }
     renderer.render(scene, camera)
   }
   // 普通射线只认识静止网格。演示中按需渲染指尖下的一个像素，用同一顶点变换辨认肌肉。
   const pixel = new Uint8Array(4)
   const target = new WebGLRenderTarget(1, 1)
-  function pick(renderer, scene, camera, pointer) {
+  function pick(renderer, scene, camera, pointer, musclesOnly = false) {
     if (!backdrop) return null
     const eye = camera.clone()
     const { width, height } = renderer.domElement
@@ -261,8 +335,9 @@ export function bindStretchRig(instance, blueprint) {
       // 透视中的高亮肌群优先于覆盖它的半透明组织，尤其是肩袖和小腿深层。
       for (const pass of ["static", "moving", "actors", "primary"]) {
         showLayer(pass !== "static")
-        for (const { mesh, local, material } of batches) {
-          if (!mesh.userData.targetId || (pass === "actors" && !local.belly.value.w) ||
+        for (const { mesh, actor, material } of batches) {
+          if (!material.visible || !mesh.userData.targetId || (musclesOnly && mesh.userData.tissue !== "muscle") ||
+              (pass === "actors" && !actor) ||
               (pass === "primary" && material.transparent)) mesh.visible = false
         }
         renderer.clearDepth()

@@ -10,10 +10,57 @@
   inset: 0 0 18px;
   z-index: 0;
   touch-action: none;
+  -webkit-touch-callout: none;
   cursor: grab;
 }
 .body-stage-view:active { cursor: grabbing; }
 .body-stage-view canvas { display: block; width: 100%; height: 100%; }
+.motion-guide {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+}
+.motion-guide polyline { stroke: var(--action); stroke-width: 2; stroke-dasharray: 2 6; stroke-linecap: round; opacity: .45; }
+.motion-guide circle { stroke: white; stroke-width: 2.5; fill: var(--accent); filter: drop-shadow(0 1px 3px #234aa878); }
+.motion-guide.grabbing circle { stroke-width: 4; fill: #1138bf; }
+.motion-guide.grabbing polyline { opacity: .9; }
+.peel-ring {
+  position: absolute;
+  pointer-events: none;
+  width: 50px;
+  height: 50px;
+  border: 3px solid var(--accent);
+  box-shadow: 0 0 0 2px white;
+  border-radius: 50%;
+  opacity: 0;
+  animation: peel .32s ease .16s forwards;
+}
+@keyframes peel {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(.55); }
+  to { opacity: .95; transform: translate(-50%, -50%); }
+}
+.drag-hint, .layer-tools {
+  position: absolute;
+  top: 13px;
+  right: var(--gutter);
+  border-radius: 11px;
+  background: var(--card-veil);
+  color: var(--action);
+  font-size: 14px;
+}
+.drag-hint { pointer-events: none; padding: 9px 12px; animation: hint-out .3s ease 3.5s forwards; }
+@keyframes hint-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .drag-hint { animation: none; }
+  .peel-ring { animation: none; }
+}
+.layer-tools, .layer-tools button { display: flex; align-items: center; gap: 5px; }
+.layer-tools { box-shadow: 0 2px 8px #152c5110; }
+.layer-tools button { padding: 7px 10px; min-height: 42px; }
+.layer-tools button + button { border-left: 1px solid var(--line); }
 .body-stage-credit {
   position: absolute;
   inset: auto 0 5px;
@@ -91,15 +138,17 @@
 .muscle-menu[data-edge="left"]::before { left: 0; top: var(--tip); }
 .muscle-menu[data-edge="right"]::before { left: 100%; top: var(--tip); }
 .menu-head, .menu-motion { display: flex; align-items: center; gap: 8px; }
-.menu-head { margin: 0 -9px 3px 2px; }
-.menu-head strong { margin-right: auto; }
+.menu-head { margin: 0 -9px 3px 2px; gap: 2px; }
+.menu-head strong { margin-right: auto; font-size: 16px; }
 .menu-head .tool-button { min-width: 38px; font-size: 14px; gap: 3px; }
 .menu-head .tool-button:last-child { color: var(--muted); }
 .muscle-menu .task-types { font-size: 15px; gap: 5px; }
 .muscle-menu .task-types button { min-height: 41px; }
 .menu-motion { margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--line); }
 .menu-motion span { font-size: 14px; color: var(--muted); margin-inline: 3px 4px; }
-.menu-motion button { flex: 1; min-height: 41px; font-size: 15px; color: var(--tone); background: var(--tint); }
+.menu-motion button { flex: 1; min-height: 41px; font-size: 14px; gap: 3px; color: var(--tone); background: var(--tint); white-space: nowrap; }
+.menu-motion button.chain-link { flex: 1.2; color: var(--action); background: var(--accent-bg); }
+.menu-motion:has(span) .chain-link svg { display: none; }
 .muscle-menu button:hover { filter: brightness(.96); }
 .body-stage .stage-message { position: relative; }
 .stage-message progress { width: 136px; height: 6px; accent-color: var(--accent); }

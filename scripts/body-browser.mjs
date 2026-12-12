@@ -30,17 +30,26 @@ export async function shot(page, dir, file) {
 }
 
 // 使用真实画布手势，按正交投影计算屏幕坐标；不直接调用组件回调。
-export async function tapMuscle(page, target, side = "left") {
+export async function musclePoint(page, target, side = "left") {
   await drawn(page)
-  const [x, y] = await page.locator(".body-stage-view").evaluate((view, { target, side }) => {
+  return page.locator(".body-stage-view").evaluate((view, { target, side }) => {
     const point = JSON.parse(view.dataset.picks)[target]
     const camera = JSON.parse(view.dataset.camera)
     const rect = view.getBoundingClientRect()
     const scale = rect.height / camera.span
     const px = point.x * (side === "right" ? -1 : 1) * Math.cos(camera.yaw) + point.z * Math.sin(camera.yaw)
-    return [rect.left + rect.width / 2 + (px - camera.x) * scale, rect.top + rect.height / 2 - (point.y - camera.y) * scale]
+    return { x: rect.left + rect.width / 2 + (px - camera.x) * scale, y: rect.top + rect.height / 2 - (point.y - camera.y) * scale }
   }, { target, side })
+}
+
+export async function tapMuscle(page, target, side) {
+  const { x, y } = await musclePoint(page, target, side)
   await page.touchscreen.tap(x, y)
+}
+
+export async function touchInput(page) {
+  const cdp = await page.context().newCDPSession(page)
+  return (type, ...touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints })
 }
 
 export async function runBrowser(name, test) {

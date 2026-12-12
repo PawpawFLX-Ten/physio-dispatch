@@ -1,14 +1,21 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { Box3, BoxGeometry, Group, Mesh, Object3D, Scene } from "three"
+import { readFile } from "node:fs/promises"
+import { Box3, BoxGeometry, Group, Mesh, Object3D, Scene, Vector3 } from "three"
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js"
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js"
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js"
 import {
   buildBodyBlueprint,
   createBodyBlueprintLoader,
 } from "../client/src/screens/body/model-blueprint.js"
 import { instantiateBodyBlueprint } from "../client/src/screens/body/model-instance.js"
-import { actionsFor, muscleFor, motionFor } from "../client/src/screens/body/movements.js"
+import { motionGeometries } from "../client/src/screens/body/motion-lod.js"
+import { ACTIONS, actionsFor, muscleFor, motionFor } from "../client/src/screens/body/movements.js"
+import { CHAINS, chainMotion, phaseDirection } from "../client/src/screens/body/chains.js"
+import { chainPose, dragPaths, grabLimb, projectPaths } from "../client/src/screens/body/kinematics.js"
 import { TARGETS } from "../shared/catalog.js"
+import { BODY_FILES } from "../shared/body-map.js"
 
 test("所有可点位置都有肌肉演示，切换联动主角仍是同一个动作和同一组肌肉", () => {
   const actorSet = (motion) => motion.actors.map((row) => `${row.targetId}:${row.side}:${row.direction}`).sort()
@@ -50,6 +57,60 @@ test("颈侧屈联动对侧，单独查看只高亮所点肌肉", () => {
   const solo = motionFor("scm", "left", "shorten", "neck", false)
   assert.deepEqual(solo.actors, [{ targetId: "scm", side: "left", direction: "shorten" }])
   assert.deepEqual(solo.range, neck.range)
+})
+
+test("全身联动：双侧参与，起身时制动转为驱动，稳定肌不被标成缩短", () => {
+  for (const action of CHAINS) {
+    const { actors } = chainMotion(action)
+    for (const { targetId, side, direction } of actors) {
+      assert.ok(actionsFor(targetId).length)
+      assert.ok(actors.some((a) => a.targetId === targetId && a.side !== side && a.direction === direction))
+      assert.equal(phaseDirection(direction, true) === direction, direction === "steady")
+    }
+  }
+  const squat = chainMotion(CHAINS.find((row) => row.id === "squat"))
+  const quad = squat.actors.find((a) => a.targetId === "quad")
+  assert.equal(quad.direction, "lengthen")
+  assert.equal(phaseDirection(quad.direction, true), "shorten")
+  assert.equal(squat.actors.find((a) => a.targetId === "erector-spinae").direction, "steady")
+})
+
+test("多关节运动全程踝不离地、各肢段共用关节中心，左右手对称", () => {
+  for (const { id } of CHAINS) {
+    for (const t of [0, .25, .5, .75, 1]) {
+      const pose = chainPose(id, t)
+      const pt = (part, ...xyz) => new Vector3(...xyz).applyMatrix4(pose[part])
+      const ankle = new Vector3(.072, .069, -.028)
+      assert.ok(ankle.distanceTo(ankle.clone().applyMatrix4(pose.shin)) < 1e-7)
+      for (const [a, b, ...pivot] of [
+        ["shin", "thigh", .08, .438, -.032], ["thigh", "trunk", .085, .867, -.033],
+        ["leftBlade", "leftArm", .158, 1.355, -.034], ["rightBlade", "rightArm", -.158, 1.355, -.034],
+      ]) assert.ok(pt(a, ...pivot).distanceTo(pt(b, ...pivot)) < 1e-7, `${id} ${a} ${b}`)
+      const left = pt("leftArm", .255, .855, -.009)
+      const right = pt("rightArm", -.255, .855, -.009)
+      assert.ok(left.distanceTo(right.setX(-right.x)) < 1e-7)
+      if (t === 1 && id === "reach") assert.ok(left.y > 1.68)
+      if (t === 1 && id === "squat") assert.ok(pt("trunk", .085, .867, -.033).y < .6)
+      if (t === 1 && id === "hinge") assert.ok(pt("chest", 0, 1.35, 0).z > .2)
+    }
+  }
+})
+
+test("左右镜像后的抓取点随真实轨迹前进和回退，空白处不接管手势", () => {
+  const size = { x: 390, y: 566 }
+  for (const action of ACTIONS) {
+    for (const side of ["left", "right"]) {
+      for (const direction of ["lengthen", "shorten"]) {
+        const m = motionFor(action.shorten[0], side, direction, action.id)
+        const top = Math.max(action.view.height, action.view.width * size.y / size.x) / 2
+        const paths = projectPaths(dragPaths(m), { top, position: new Vector3() }, m.yaw * (side === "left" ? 1 : -1), size)
+        const start = paths[0][0].tip, end = paths[0].at(-1).tip
+        assert.equal(grabLimb(paths, 0, { x: -5000, y: -5000 }), null)
+        assert.ok(grabLimb(paths, 0, start)(end.x - start.x, end.y - start.y) > .95, m.key)
+        assert.ok(grabLimb(paths, 1, end)(start.x - end.x, start.y - end.y) < .05, m.key)
+      }
+    }
+  }
 })
 
 function namedBox(name, x) {
@@ -173,6 +234,32 @@ test("cached normalization merges once and preserves measured bounds, picks and 
   assert.equal(instance.contextMeshCount, 0)
   instance.dispose()
   assert.equal(merges, 1)
+})
+
+test("运动索引匹配实际人体分包，拖动减面，停下恢复全部原始网格", async () => {
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  const bytes = async (path) => new Uint8Array(await readFile(new URL(`../client/${path}`, import.meta.url))).buffer
+  const models = await Promise.all(BODY_FILES.map(async (file) => {
+    const { scene } = await loader.parseAsync(await bytes(`public/body/${file}`), "")
+    return { file, scene }
+  }))
+  const blueprint = buildBodyBlueprint(models)
+  const indices = await bytes("src/screens/body/motion-lod.bin")
+  assert.equal(motionGeometries(blueprint, indices.slice(0, 32)), null)
+  const motion = motionGeometries(blueprint, indices)
+  assert.ok(motion, "请用 node scripts/build-motion-lod.mjs 重新生成运动索引")
+  const instance = instantiateBodyBlueprint({ ...blueprint, motion }, new Group(), { createLabel: () => new Object3D() })
+  const ranges = () => instance.batchedMeshes.flatMap((mesh) =>
+    Array.from({ length: mesh.instanceCount }, (_, i) => mesh.getGeometryRangeAt(mesh.getGeometryIdAt(i))))
+  const original = ranges()
+  const count = (rows) => rows.reduce((n, row) => n + row.indexCount, 0)
+  instance.setMotionDetail(true)
+  const moving = ranges()
+  assert.ok(moving.every((row) => row.indexCount > 0))
+  assert.ok(count(moving) < count(original) / 10)
+  instance.setMotionDetail(false)
+  assert.deepEqual(ranges(), original)
+  instance.dispose()
 })
 
 test("cached bounds include the actual tessellated marker surface", () => {
