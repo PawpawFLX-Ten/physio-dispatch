@@ -1,7 +1,7 @@
 import { hasSides, TECHNIQUES, targetById } from "./catalog.js"
 import { markKey } from "./body-marks.js"
 
-// 点位置只创建标记。手法和时间由使用者设置，病症图不生成治疗参数。
+// 点位置只打开菜单。手法和时间由使用者设置，病症图不生成治疗参数。
 export const TASK_TYPES = [
   { id: "mark", label: "标记" },
   ...TECHNIQUES.filter(({ id }) => id !== "equipment"),

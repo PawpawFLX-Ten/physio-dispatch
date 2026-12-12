@@ -7,6 +7,50 @@ import {
   createBodyBlueprintLoader,
 } from "../client/src/screens/body/model-blueprint.js"
 import { instantiateBodyBlueprint } from "../client/src/screens/body/model-instance.js"
+import { actionsFor, muscleFor, motionFor } from "../client/src/screens/body/movements.js"
+import { TARGETS } from "../shared/catalog.js"
+
+test("所有可点位置都有肌肉演示，切换联动主角仍是同一个动作和同一组肌肉", () => {
+  const actorSet = (motion) => motion.actors.map((row) => `${row.targetId}:${row.side}:${row.direction}`).sort()
+  for (const { id, kind } of TARGETS) {
+    const muscle = muscleFor(id)
+    if (kind === "muscle") assert.equal(muscle, id)
+    if (kind === "site" || kind === "node") assert.notEqual(muscle, id)
+    const actions = actionsFor(muscle)
+    assert.ok(actions.length > 0, id)
+    for (const { id: actionId } of actions) {
+      for (const direction of ["lengthen", "shorten"]) {
+        const motion = motionFor(muscle, "right", direction, actionId)
+        assert.ok(motion.partners.length, `${muscle} 缺少反向肌群`)
+        for (const partner of motion.partners) {
+          assert.notEqual(partner.direction, direction)
+          const switched = motionFor(partner.targetId, partner.side, partner.direction, actionId)
+          assert.equal(switched.action.id, actionId)
+          assert.deepEqual(actorSet(switched), actorSet(motion))
+        }
+      }
+    }
+  }
+})
+
+test("跨关节的腘绳肌按所选动作联动，伸膝从屈膝位回到中立位", () => {
+  const hip = motionFor("hamstring", "left", "lengthen")
+  assert.equal(hip.title, "直膝屈髋")
+  assert.deepEqual(hip.partners, [{ targetId: "iliopsoas", side: "left", direction: "shorten" }])
+  const knee = motionFor("hamstring", "left", "lengthen", "knee")
+  assert.equal(knee.title, "伸膝")
+  assert.deepEqual(knee.partners, [{ targetId: "quad", side: "left", direction: "shorten" }])
+  assert.equal(knee.range[1], 0)
+  assert.deepEqual(knee.range, [...motionFor("quad", "left", "lengthen").range].reverse())
+})
+
+test("颈侧屈联动对侧，单独查看只高亮所点肌肉", () => {
+  const neck = motionFor("scm", "left", "shorten")
+  assert.deepEqual(neck.partners[0], { targetId: "scm", side: "right", direction: "lengthen" })
+  const solo = motionFor("scm", "left", "shorten", "neck", false)
+  assert.deepEqual(solo.actors, [{ targetId: "scm", side: "left", direction: "shorten" }])
+  assert.deepEqual(solo.range, neck.range)
+})
 
 function namedBox(name, x) {
   const geometry = new BoxGeometry(0.2, 1, 0.2)

@@ -21,7 +21,7 @@ export async function drawn(page) {
 export async function shot(page, dir, file) {
   await drawn(page)
   const overflow = await page.evaluate(() => {
-    const elements = document.querySelectorAll(".workspace, .panel, .panel-head, .task-row, .task-sheet, .workspace-header")
+    const elements = document.querySelectorAll(".workspace, .panel, .panel-head, .task-row, .task-sheet, .workspace-header, .muscle-menu, .muscle-row")
     return [document.documentElement.scrollWidth > innerWidth ? "页面" : "", ...Array.from(elements)
       .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className)].filter(Boolean)
   })

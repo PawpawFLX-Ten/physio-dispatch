@@ -52,6 +52,55 @@
   border-radius: 11px;
 }
 .body-stage-actions [aria-pressed="true"] { color: var(--action); background: var(--accent-bg); font-weight: 650; }
+.scope-switch {
+  position: absolute;
+  top: 13px;
+  left: var(--gutter);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  color: var(--action);
+  background: var(--card-veil);
+  box-shadow: 0 2px 8px #152c5110;
+  padding: 10px;
+  border-radius: 11px;
+}
+.muscle-menu {
+  position: absolute;
+  z-index: 1;
+  width: min(302px, 100% - 16px);
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 17px;
+  padding: 3px 12px 12px;
+  box-shadow: 0 6px 28px #112e5930, 0 0 0 1px #7894b32b;
+  outline: 0;
+}
+.muscle-menu::before {
+  content: "";
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  background: var(--card);
+  transform: translate(-50%, -50%) rotate(45deg);
+  pointer-events: none;
+}
+.muscle-menu[data-edge="top"]::before { left: var(--tip); top: 0; }
+.muscle-menu[data-edge="bottom"]::before { left: var(--tip); top: 100%; }
+.muscle-menu[data-edge="left"]::before { left: 0; top: var(--tip); }
+.muscle-menu[data-edge="right"]::before { left: 100%; top: var(--tip); }
+.menu-head, .menu-motion { display: flex; align-items: center; gap: 8px; }
+.menu-head { margin: 0 -9px 3px 2px; }
+.menu-head strong { margin-right: auto; }
+.menu-head .tool-button { min-width: 38px; font-size: 14px; gap: 3px; }
+.menu-head .tool-button:last-child { color: var(--muted); }
+.muscle-menu .task-types { font-size: 15px; gap: 5px; }
+.muscle-menu .task-types button { min-height: 41px; }
+.menu-motion { margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--line); }
+.menu-motion span { font-size: 14px; color: var(--muted); margin-inline: 3px 4px; }
+.menu-motion button { flex: 1; min-height: 41px; font-size: 15px; color: var(--tone); background: var(--tint); }
+.muscle-menu button:hover { filter: brightness(.96); }
 .body-stage .stage-message { position: relative; }
 .stage-message progress { width: 136px; height: 6px; accent-color: var(--accent); }
 .body-stage-label {

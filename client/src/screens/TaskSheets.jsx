@@ -123,8 +123,8 @@ export function TaskEditor({ item, items, onClose, onSave, onRemove, onPreview }
                 if (!event.currentTarget.form.reportValidity()) return
                 onSave({ ...item, technique, seconds }, position)
               }
-              onPreview()
-            }}><Icon name="play" /> {edited ? "保存并查看牵伸演示" : `查看${title}牵伸演示`}</button>
+              onPreview(technique)
+            }}><Icon name="play" /> {edited ? "保存并查看肌肉演示" : "查看肌肉演示"}</button>
           )}
           <div className="editor-actions">
             <button type="button" className="tool-button danger" onClick={onRemove}><Icon name="trash" size={17} /> 删除</button>

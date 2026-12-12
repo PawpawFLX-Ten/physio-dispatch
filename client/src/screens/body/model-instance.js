@@ -60,11 +60,12 @@ export function instantiateBodyBlueprint(blueprint, figure, { createLabel = crea
       batched.computeBoundingSphere()
       batched.userData.targetId = group.targetId
       batched.userData.side = group.side
+      batched.userData.tissue = group.tissue
       content.add(batched)
       batchedMeshes.push(batched)
       if (group.targetId) {
         pickMeshes.push(batched)
-        markers.push({ id: group.targetId, material, base, side: group.side })
+        markers.push({ id: group.targetId, material, base, side: group.side, tissue: group.tissue })
       } else {
         contextMeshCount += 1
       }

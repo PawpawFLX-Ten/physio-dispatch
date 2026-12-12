@@ -18,11 +18,14 @@ import { downloadSnapshot, listenToDownloads, loadBodyBlueprint } from "./body/m
 import "./body.css"
 
 const DRAG_PX = 8
+const DEFAULT_VIEW = {}
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value))
 
-function paint(instance, { items, selected, mapping, movement, side }) {
+function paint(instance, { items, selected, mapping, movement }) {
   const labels = new Map(items.map((item, i) => [taskKey(item), { ...item, index: i }]))
-  const deep = OCCLUDED_TARGETS.has(labels.get(selected)?.targetId)
+  const deep = OCCLUDED_TARGETS.has(selected?.split(":")[0])
+  const actors = new Map(movement?.actors.map((actor) => [taskKey(actor), actor]))
+  const primary = movement && taskKey(movement)
   function dim(material, faint) {
     material.transparent = Boolean(faint)
     material.opacity = faint ? .13 : 1
@@ -34,24 +37,23 @@ function paint(instance, { items, selected, mapping, movement, side }) {
     const key = markKey(id, marker.side)
     const item = labels.get(key)
     const active = key === selected
-    const moving = movement?.targetId === id && marker.side === side
+    const actor = marker.tissue === "muscle" && actors.get(key)
     const label = instance.labelAnchors.get(key)
     // 虚拟点只在选中后显示；膝部拾取体始终透明。
     if (markerMesh) markerMesh.visible = !movement && (Boolean(item) || Boolean(marker.invisible && !mapping))
     if (!marker.invisible) {
-      const faint = movement ? !moving : mapping ? (!item || (selected && !active)) : deep && !active
+      const faint = movement ? !actor || key !== primary : mapping ? (!item || (selected && !active)) : deep && !active
       dim(material, faint)
       if (mapping && item && selected && !active) material.opacity = deep ? .18 : .38
       let color = marker.base
       if (movement) {
-        if (moving) color = 0xff792f
-        else if (marker.side === side) {
-          const arm = /brachii|brachioradialis|forearm/.test(id)
-          if (arm === Boolean(movement.arm) && !/pectoralis|obliquus|serratus|trapezius/.test(id)) material.opacity = .38
-        }
-      } else if (item) {
+        if (actor) {
+          color = actor.direction === "lengthen" ? 0xff762b : 0x009e8b
+          if (key !== primary) material.opacity = actor.direction === movement.direction ? .43 : .72
+        } else if (marker.side === movement.side) material.opacity = .23
+      } else if (item || active) {
         if (mapping) color = active ? 0xf57b25 : 0x08978a
-        else color = item.done ? 0x63a99b : active ? 0x165ae2 : 0x4886df
+        else color = item?.done ? 0x63a99b : active ? 0x165ae2 : 0x4886df
       }
       material.color.setHex(color)
     }
@@ -79,7 +81,11 @@ function setUpStage(view, props, notify) {
   let panY = 0
   let amount = 0
   let facing = ""
-  let pose = {}
+  let pose = DEFAULT_VIEW
+  let previousView = null
+  let whole = false
+  let transition = null
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
 
   function dispose() {
     if (stopped) return
@@ -101,9 +107,14 @@ function setUpStage(view, props, notify) {
     notify.phase("failed")
   }
 
+  function recordCamera() {
+    const { x, y } = camera.position
+    view.dataset.camera = JSON.stringify({ x, y, yaw: figure.rotation.y, span: camera.top * 2 })
+  }
+
   function draw() {
     if (stopped || frameId != null || !size.y) return
-    frameId = requestAnimationFrame(() => {
+    frameId = requestAnimationFrame((now) => {
       frameId = null
       if (stopped) return
       try {
@@ -114,8 +125,22 @@ function setUpStage(view, props, notify) {
           needsResize = false
         }
         if (!instance) return
-        const { movement, side } = props.current
-        stretch.render(renderer, scene, camera, movement, side, amount)
+        if (transition) {
+          const { start, from, to, sweep } = transition
+          const t = clamp((now - start) / 320, 0, 1)
+          const blend = t * t * (3 - 2 * t)
+          figure.rotation.y = t === 1 ? to.yaw : from.yaw + sweep * blend
+          camera.position.lerpVectors(from.position, to.position, blend)
+          camera.updateMatrixWorld()
+          const height = from.span + (to.span - from.span) * blend
+          frame(camera, size.x, size.y, { height, width: 0 }, 1)
+          recordCamera()
+          stretch.invalidate()
+          if (t < 1) draw()
+          else transition = null
+        }
+        const { movement } = props.current
+        stretch.render(renderer, scene, camera, movement, amount)
         labelRenderer.domElement.hidden = Boolean(movement)
         if (!movement) {
           labelRenderer.render(scene, camera)
@@ -131,6 +156,10 @@ function setUpStage(view, props, notify) {
 
   function turn(yaw) {
     if (stopped) return
+    if (transition) {
+      transition = null
+      frame(camera, size.x, size.y, pose, zoom)
+    }
     figure.rotation.y = Math.atan2(Math.sin(yaw), Math.cos(yaw))
     const face = Math.cos(yaw) > .96 ? "front" : Math.cos(yaw) < -.96 ? "back" : ""
     if (face !== facing) {
@@ -141,7 +170,7 @@ function setUpStage(view, props, notify) {
     camera.position.set(center.x, center.y + panY, 5)
     camera.updateMatrixWorld()
     stretch?.invalidate()
-    view.dataset.camera = JSON.stringify({ x: center.x, y: camera.position.y, yaw, span: camera.top * 2 })
+    recordCamera()
     draw()
   }
 
@@ -151,37 +180,95 @@ function setUpStage(view, props, notify) {
     if (size.y) frame(camera, size.x, size.y, pose, zoom)
     turn(figure.rotation.y)
   }
-  function reset() {
-    pose = props.current.pose || {}
-    zoom = 1
-    panY = 0
+  const snapshot = () => ({ span: camera.top * 2, position: camera.position.clone(), yaw: figure.rotation.y })
+  function applyView(next, yaw, scale = 1, offset = 0, ease = false) {
+    const from = ease && instance && !reducedMotion.matches && snapshot()
+    pose = next
+    zoom = scale
+    panY = offset
     if (size.y) frame(camera, size.x, size.y, pose, zoom)
-    turn(pose.yaw || 0)
+    turn(yaw)
+    // 沿较短的方向转到关节，并同步改变正交取景；触摸旋转、缩放会立即接管。
+    if (from) {
+      const to = snapshot()
+      const delta = to.yaw - from.yaw
+      const sweep = Math.atan2(Math.sin(delta), Math.cos(delta))
+      transition = { from, to, sweep, start: performance.now() }
+    }
+  }
+  function reset() {
+    const next = props.current.pose || DEFAULT_VIEW
+    whole = false
+    notify.whole(false)
+    applyView(next, next.yaw || 0, 1, 0, Boolean(props.current.movement))
+  }
+  function changeView() {
+    if (props.current.movement) {
+      previousView ??= { pose, yaw: figure.rotation.y, zoom, panY }
+      if (whole) return showWhole(props.current.pose.yaw)
+    } else if (previousView) {
+      const saved = previousView
+      previousView = null
+      whole = false
+      notify.whole(false)
+      if (saved.pose === (props.current.pose || DEFAULT_VIEW)) {
+        applyView(saved.pose, saved.yaw, saved.zoom, saved.panY, true)
+        return
+      }
+    }
+    reset()
+  }
+  function showWhole(yaw) {
+    whole = true
+    notify.whole(true)
+    const { action, side } = props.current.movement
+    // 侧举或抬腿时给伸出的肢体留出空间。
+    const sign = side === "left" ? 1 : -1
+    const offset = { shoulder: .22, "hip-side": .13 }[action.id] || 0
+    const z = { knee: -.15, hip: .28 }[action.id] || 0
+    applyView({ height: 1.9, width: offset || z ? 1.31 : 1.12, x: offset * sign, z }, yaw, 1, 0, true)
+  }
+  function toggleWhole() {
+    if (whole) reset()
+    else showWhole(figure.rotation.y)
   }
   function resize() {
     const { clientWidth: w, clientHeight: h } = view
     if (stopped || w < 2 || h < 2 || (size.x === w && size.y === h)) return
     size.set(w, h)
     needsResize = true
-    setZoom(zoom)
+    // 清单和演示面板高度不同。切换后首个 ResizeObserver 通知可能落在转场中途，
+    // 此时只更新终点视野，不能把中间帧当成用户手动指定的观察角度。
+    if (transition) {
+      frame(camera, w, h, pose, zoom)
+      transition.to.span = camera.top * 2
+      draw()
+    } else setZoom(zoom)
   }
 
   const raycaster = new Raycaster()
   function pick(x, y) {
     const current = props.current
-    if (!instance || current.movement) return
+    if (!instance) return
     const { labelAnchors, pickMeshes } = instance
+    const rect = view.getBoundingClientRect()
+    const point = { x: x - rect.left, y: y - rect.top }
+    const pointer = new Vector2(point.x / rect.width * 2 - 1, 1 - point.y / rect.height * 2)
+    const select = (id, side) => current.onPick(id, side, point)
+    if (current.movement) {
+      const hit = stretch.pick(renderer, scene, camera, pointer)
+      if (hit) select(hit.targetId, hit.side)
+      return
+    }
     // 标签和肌肉用同一个入口，背面或深层也能直接点。
     for (const [key, label] of labelAnchors) {
       if (!label.visible || label.element.style.visibility === "hidden") continue
       const box = label.element.getBoundingClientRect()
       if (!box.width || x < box.left - 4 || x > box.right + 4 || y < box.top - 4 || y > box.bottom + 4) continue
       const [id, side] = key.split(":")
-      current.onPick(id, side === "mid" ? null : side)
+      select(id, side === "mid" ? null : side)
       return
     }
-    const rect = view.getBoundingClientRect()
-    const pointer = new Vector2((x - rect.left) / rect.width * 2 - 1, 1 - (y - rect.top) / rect.height * 2)
     figure.updateWorldMatrix(true, true)
     raycaster.setFromCamera(pointer, camera)
     const active = pickMeshes.filter((mesh) => {
@@ -194,7 +281,7 @@ function setUpStage(view, props, notify) {
       const focused = hits.find(({ object: { userData } }) => markKey(userData.targetId, userData.side) === current.selected)
       if (focused) {
         const { targetId, side } = focused.object.userData
-        current.onPick(targetId, side)
+        select(targetId, side)
         return
       }
     }
@@ -205,7 +292,7 @@ function setUpStage(view, props, notify) {
     })
     const chosen = chooseBodyHit(ranked)
     if (chosen) {
-      current.onPick(chosen.targetId, chosen.side)
+      select(chosen.targetId, chosen.side)
       return
     }
     if (!surface && !hits.length) return
@@ -222,7 +309,7 @@ function setUpStage(view, props, notify) {
     }
     if (nearest) {
       const [id, side] = nearest.split(":")
-      current.onPick(id, side === "mid" ? null : side)
+      select(id, side === "mid" ? null : side)
     }
   }
 
@@ -271,7 +358,7 @@ function setUpStage(view, props, notify) {
     }
     listen(view, "pointerup", end)
     listen(view, "pointercancel", end)
-    // 触屏抬手后浏览器还会派发 click。等这次 click 再开编辑器，避免点穿到新弹层的遮罩。
+    // 等抬手后的 click 再打开菜单，避免一次触屏触发两个操作。
     listen(view, "click", () => {
       if (tap) pick(tap.x, tap.y)
       tap = null
@@ -326,7 +413,7 @@ function setUpStage(view, props, notify) {
     animate()
   }
   start().catch(fail)
-  return { dispose, reset, turn, zoom: (factor) => setZoom(zoom * factor), update, animate }
+  return { dispose, reset, changeView, toggleWhole, turn, zoom: (factor) => setZoom(zoom * factor), update, animate }
 }
 
 export function BodyStage(props) {
@@ -337,10 +424,11 @@ export function BodyStage(props) {
   const [phase, setPhase] = useState("loading")
   const [attempt, setAttempt] = useState(0)
   const [facing, setFacing] = useState("front")
+  const [whole, setWhole] = useState(false)
   const [progress, setProgress] = useState(0)
   const [download, setDownload] = useState(downloadSnapshot)
   useEffect(() => {
-    const scene = setUpStage(view.current, current, { phase: setPhase, facing: setFacing, progress: setProgress })
+    const scene = setUpStage(view.current, current, { phase: setPhase, facing: setFacing, progress: setProgress, whole: setWhole })
     stage.current = scene
     let timer
     const stop = listenToDownloads(() => {
@@ -352,9 +440,9 @@ export function BodyStage(props) {
       scene.dispose()
     }
   }, [attempt])
-  useEffect(() => { stage.current.reset() }, [props.pose])
-  useEffect(() => { stage.current.update() }, [props.items, props.selected, props.mapping, props.movement, props.side])
-  useEffect(() => { stage.current.animate(0) }, [props.movement, props.side])
+  useEffect(() => { stage.current.changeView() }, [props.pose])
+  useEffect(() => { stage.current.update() }, [props.items, props.selected, props.mapping, props.movement])
+  useEffect(() => { stage.current.animate(0) }, [props.movement?.key])
   useImperativeHandle(props.ref, () => ({ animate: (value) => stage.current?.animate(value) }), [])
 
   return (
@@ -362,6 +450,11 @@ export function BodyStage(props) {
       <div className="body-stage-view" ref={view} />
       {phase === "ready" ? (
         <>
+          {props.movement && (
+            <button className="scope-switch" onClick={() => stage.current.toggleWhole()}>
+              <Icon name="fit" size={16} />{whole ? "局部" : "全身"}
+            </button>
+          )}
           <div className="body-stage-actions">
             <div>
               <button type="button" aria-pressed={facing === "front"} onClick={() => stage.current.turn(0)}>正面</button>
@@ -374,6 +467,7 @@ export function BodyStage(props) {
             </div>
           </div>
           <p className="body-stage-credit">BodyParts3D © Database Center for Life Science · CC BY 4.0</p>
+          {props.children}
         </>
       ) : phase === "failed" ? (
         <div className="stage-message">

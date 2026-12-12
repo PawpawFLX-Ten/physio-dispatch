@@ -175,6 +175,7 @@ try {
   const [a, b] = await Promise.all([phone("doc"), phone("aide")])
   await Promise.all([ready(a), ready(b)])
   await tapMuscle(a, "quad", "right")
+  await button(a, "训练").click()
   await button(b, "完成右股四头肌").click()
   await button(a, "取消完成右股四头肌").waitFor()
   await shot(a, dir, "demo-map")

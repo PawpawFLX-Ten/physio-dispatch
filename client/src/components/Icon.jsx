@@ -18,6 +18,8 @@ const paths = {
   fit: "M3 8V4h5m8 0h5v4m0 8v4h-5m-8 0H3v-4",
   up: "M12 20V4m-6 6 6-6 6 6",
   moveDown: "M12 4v16m-6-6 6 6 6-6",
+  lengthen: "M2 12h20M7 7l-5 5 5 5m10-10 5 5-5 5",
+  shorten: "M1 12h8M4 7l5 5-5 5m19-5h-8m5-5-5 5 5 5",
 }
 
 export function Icon({ name, size = 20 }) {

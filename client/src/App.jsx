@@ -1,13 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { targetTitle, targetById } from "@shared/catalog.js"
+import { targetTitle } from "@shared/catalog.js"
 import { CONDITIONS, conditionSpots, taskKey, taskLabel } from "@shared/body-tasks.js"
 import { useBodyTasks } from "./hooks/useBodyTasks.js"
 import { useBackLayer } from "./back-layer.js"
 import { ErrorBoundary } from "./ErrorBoundary.jsx"
 import { Icon } from "./components/Icon.jsx"
 import { ConditionPicker, Sides, TargetPicker, TaskEditor } from "./screens/TaskSheets.jsx"
+import { MuscleMenu } from "./screens/MuscleMenu.jsx"
 import { StretchPanel } from "./screens/StretchPanel.jsx"
-import { MOVEMENTS } from "./screens/body/movements.js"
+import { MUSCLES, motionFor, motionName, muscleFor } from "./screens/body/movements.js"
 import { taskView } from "./screens/body/presentation.js"
 
 const BodyStage = lazy(() => import("./screens/BodyStage.jsx").then(({ BodyStage }) => ({ default: BodyStage })))
@@ -62,7 +63,7 @@ function TaskList({ items, selected, saving, undo, onSearch, onSelect, onEdit, o
         </ol>
       ) : (
         <div className="empty-tasks">
-          <strong>点人体，添加第一项任务</strong>
+          <strong>点肌肉，选任务或看演示</strong>
           <span>拖动旋转 · 双指缩放</span>
         </div>
       )}
@@ -101,6 +102,11 @@ function ConditionPanel({ spots, items, selected, onSelect, onAdd, ready }) {
   )
 }
 
+function sideView(view, side) {
+  const sign = side === "left" ? 1 : -1
+  return { ...view, yaw: view.yaw * sign, x: sign * (view.x ?? .08) }
+}
+
 function useSystemTheme() {
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)")
@@ -119,100 +125,129 @@ export default function App() {
   const { board, commit, saving, undo, error, live, retry } = useBodyTasks()
   const items = board?.items ?? EMPTY
   const [sheet, setSheet] = useState(null)
-  const [tool, setTool] = useState(null)
+  const [quick, setQuick] = useState(null)
+  const [condition, setCondition] = useState(null)
+  const [movement, setMovement] = useState(null)
   const [side, setSide] = useState("left")
   const [selection, setSelection] = useState(null)
   const [focus, setFocus] = useState(null)
   const [taskPose, setTaskPose] = useState(null)
   const rig = useRef(null)
   const animate = useCallback((amount) => rig.current?.animate(amount), [])
-  const condition = tool?.condition
-  const movement = tool?.movement
   const selected = items.find((item) => taskKey(item) === selection)
+  const quickItem = quick && items.find((item) => taskKey(item) === taskKey(quick))
   const spots = useMemo(() => condition ? conditionSpots(condition, side) : EMPTY, [condition, side])
-  const pose = useMemo(() => {
-    if (!tool) return taskPose
-    const view = (condition || movement).view
-    const sign = side === "left" ? 1 : -1
-    return { ...view, yaw: view.yaw * sign, x: sign * (view.x ?? (movement?.arm ? .23 : .08)) }
-  }, [condition, movement, tool, side, taskPose])
-  function explore(next) {
+  const mapPose = useMemo(() => condition && sideView(condition.view, side), [condition, side])
+  const view = movement?.action.view
+  const yaw = movement?.yaw
+  const activeSide = movement?.side ?? side
+  const motionPose = useMemo(() => view && sideView({ ...view, yaw }, activeSide), [view, yaw, activeSide])
+  const dismiss = useCallback(() => setQuick(null), [])
+  function showCondition(next) {
     setFocus(null)
     setSheet(null)
-    setTool(next)
+    setCondition(next)
   }
-  function closeTool() {
-    setTool(null)
+  function closeCondition() {
+    setCondition(null)
     setTaskPose(selected ? taskView(selected) : null)
   }
-  useBackLayer(Boolean(tool), closeTool)
+  function preview(spot, direction = "lengthen") {
+    dismiss()
+    setSheet(null)
+    setMovement(motionFor(muscleFor(spot.targetId), spot.side || activeSide, direction, movement?.action.id, movement?.linked))
+  }
+  function updateMotion(change) {
+    const { targetId, side, direction, actionId, linked } = { ...movement, actionId: movement.action.id, ...change }
+    setMovement(motionFor(targetId, side, direction, actionId, linked))
+  }
+  useBackLayer(Boolean(condition), closeCondition)
+  useBackLayer(Boolean(movement), () => setMovement(null))
 
   function locate(item) {
     setSelection(taskKey(item))
     if (item.side) setSide(item.side)
     setTaskPose(taskView(item))
   }
-  function add(spot, { fromModel = false, type = "mark", source = null } = {}) {
+  function add(spot, { type = "mark", source = null, stay = false } = {}) {
     if (!board) return
     const key = taskKey(spot)
     const found = items.find((item) => taskKey(item) === key)
     setSheet(null)
-    if (found) {
-      if (fromModel) setSheet({ edit: found })
-      else locate(found)
-    } else {
+    if (!found) {
       const item = { targetId: spot.targetId, side: spot.side, technique: type, done: false, seconds: null, conditionId: source }
       commit([...items, item])
-      if (!fromModel && !source) locate(item)
     }
-    if (spot.side) setSide(spot.side)
-    setSelection(key)
+    if (!stay) locate(spot)
+    else setSelection(key)
   }
-  function pick(targetId, pickedSide) {
-    if (condition) setFocus(taskKey({ targetId, side: pickedSide }))
-    else add({ targetId, side: pickedSide }, { fromModel: true })
+  function pick(targetId, pickedSide, point) {
+    const spot = { targetId, side: pickedSide, ...point }
+    if (condition && !movement) setFocus(taskKey(spot))
+    setQuick(spot)
+  }
+  function choose(type) {
+    dismiss()
+    if (quick.side && !condition) setSide(quick.side)
+    if (movement) {
+      setMovement(null)
+      setCondition(null)
+    }
+    if (quickItem) {
+      if (quickItem.technique !== type) commit(items.map((row) => row === quickItem ? { ...row, technique: type } : row))
+      if (movement) locate(quickItem)
+      else setSelection(taskKey(quickItem))
+    } else {
+      add(quick, { type, source: condition && !movement ? condition.id : null, stay: !movement })
+    }
+  }
+  function remove(item) {
+    commit(items.filter((row) => taskKey(row) !== taskKey(item)))
+    dismiss()
+    setSheet(null)
+    if (taskKey(item) === selection) setSelection(null)
   }
   function edit(item, index) {
     const next = items.filter((row) => taskKey(row) !== taskKey(item))
     next.splice(index, 0, item)
     if (JSON.stringify(next) !== JSON.stringify(items)) commit(next)
-    locate(item)
+    if (!condition && !movement) locate(item)
     setSheet(null)
   }
-  const motionTarget = movement && { targetId: movement.targetId, side }
-  const preview = MOVEMENTS.find((entry) => entry.targetId === sheet?.edit?.targetId)
   const demo = board?.authMode === "public-demo"
-  const mode = condition ? "condition" : movement ? "motion" : "tasks"
+  const mode = movement ? "motion" : condition ? "condition" : "tasks"
+  const fromMap = movement && condition
   return (
     <main className={`workspace mode-${mode}${!items.length ? " is-empty" : ""}`}>
       {demo && <aside className="public-demo-banner">公开演示 · 所有人可查看和修改，仅限虚构数据</aside>}
       <header className="workspace-header">
-        {!tool ? (
+        {!condition && !movement ? (
           <>
             <h1>人体任务图</h1>
             <button className="tool-button" onClick={() => setSheet("conditions")}><Icon name="book" size={18} />常见病症</button>
-            <button className="tool-button" onClick={() => {
-              const current = MOVEMENTS.find((entry) => entry.targetId === selected?.targetId)
-              if (current) setSide(selected.side)
-              explore({ movement: current || MOVEMENTS[0] })
-            }}><Icon name="play" size={18} />牵伸演示</button>
+            <button className="tool-button" onClick={() => preview(selected || { targetId: "quad" },
+              selected?.technique === "exercise" ? "shorten" : "lengthen")}><Icon name="play" size={18} />肌肉演示</button>
           </>
         ) : (
           <>
-            <button type="button" className="tool-button back" onClick={closeTool} aria-label="返回任务"><Icon name="back" />任务</button>
+            <button type="button" className="tool-button back" onClick={movement ? () => setMovement(null) : closeCondition}
+              aria-label={fromMap ? "返回病症" : "返回任务"}><Icon name="back" />{fromMap ? "病症" : "任务"}</button>
             <label className="topic">
-              <strong>{condition?.name.split("（")[0] ?? targetById(movement.targetId).name}</strong><Icon name="down" size={16} />
-              {condition ? (
-                <select aria-label="常见病症" value={condition.id} onChange={(e) => explore({ condition: CONDITIONS.find((row) => row.id === e.target.value) })}>
-                  {CONDITIONS.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+              <strong>{movement ? motionName(movement.targetId) : condition.name.split("（")[0]}</strong><Icon name="down" size={16} />
+              {movement ? (
+                <select aria-label="演示肌肉" value={movement.targetId} onChange={(e) => updateMotion({ targetId: e.target.value, actionId: null })}>
+                  {MUSCLES.map(({ id }) => <option key={id} value={id}>{motionName(id)}</option>)}
                 </select>
               ) : (
-                <select aria-label="牵伸部位" value={movement.targetId} onChange={(e) => explore({ movement: MOVEMENTS.find((row) => row.targetId === e.target.value) })}>
-                  {MOVEMENTS.map((row) => <option key={row.targetId} value={row.targetId}>{targetById(row.targetId).name}</option>)}
+                <select aria-label="常见病症" value={condition.id} onChange={(e) => showCondition(CONDITIONS.find((row) => row.id === e.target.value))}>
+                  {CONDITIONS.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
                 </select>
               )}
             </label>
-            <Sides side={side} onChange={(value) => { setSide(value); setFocus(null) }} />
+            <Sides side={activeSide} onChange={(value) => {
+              if (movement) updateMotion({ side: value })
+              else { setSide(value); setFocus(null) }
+            }} />
           </>
         )}
       </header>
@@ -228,16 +263,26 @@ export default function App() {
         )}>
           <Suspense fallback={<div className="stage-message">正在打开人体…</div>}>
             <BodyStage ref={rig} items={condition ? spots : items} mapping={Boolean(condition)}
-              selected={condition ? focus : selection} pose={pose} onPick={pick} movement={movement} side={side} />
+              selected={quick ? taskKey(quick) : condition ? focus : selected && selection} pose={motionPose || mapPose || taskPose}
+              onPick={pick} movement={movement}>
+              {quick && <MuscleMenu spot={quick} item={quickItem} ready={Boolean(board)} onClose={dismiss}
+                onChoose={choose} onMotion={(direction) => preview(quick, direction)}
+                onEdit={() => { dismiss(); setSheet({ edit: quickItem }) }} onDelete={() => remove(quickItem)} />}
+            </BodyStage>
           </Suspense>
         </ErrorBoundary>
         {movement ? (
-          <StretchPanel key={taskKey(motionTarget)} movement={movement} side={side} onAmount={animate} ready={Boolean(board)}
-            existing={items.some((item) => taskKey(item) === taskKey(motionTarget))}
-            onAdd={() => { closeTool(); add(motionTarget, { type: "stretch" }) }} />
+          <StretchPanel key={movement.key} movement={movement} onChange={updateMotion} onAmount={animate} ready={Boolean(board)}
+            suspended={Boolean(quick || sheet)} existing={items.some((item) => taskKey(item) === taskKey(movement))}
+            onAdd={() => {
+              setMovement(null)
+              setCondition(null)
+              const source = spots.some((spot) => taskKey(spot) === taskKey(movement)) ? condition.id : null
+              add(movement, { type: movement.direction === "shorten" ? "exercise" : "stretch", source })
+            }} />
         ) : condition ? (
           <ConditionPanel key={condition.id} spots={spots} items={items} selected={focus} onSelect={setFocus} ready={Boolean(board)}
-            onAdd={(spot) => { add(spot, { source: condition.id }); setFocus(taskKey(spot)) }} />
+            onAdd={(spot) => { add(spot, { source: condition.id, stay: true }); setFocus(taskKey(spot)) }} />
         ) : !board ? (
           <div className="panel empty-tasks">{error ? "暂时无法读取任务" : "正在读取任务…"}</div>
         ) : (
@@ -247,12 +292,12 @@ export default function App() {
             onClear={() => { if (window.confirm(`清空全部 ${items.length} 项任务？其他设备也会同步清空。`)) commit([]) }} />
         )}
       </div>
-      {sheet === "conditions" && <ConditionPicker onPick={(entry) => explore({ condition: entry })} onClose={() => setSheet(null)} />}
+      {sheet === "conditions" && <ConditionPicker onPick={showCondition} onClose={() => setSheet(null)} />}
       {sheet === "search" && <TargetPicker items={items} initialSide={side} onPick={add} onClose={() => setSheet(null)} />}
       {sheet?.edit && (
         <TaskEditor item={sheet.edit} items={items} onClose={() => setSheet(null)} onSave={edit}
-          onRemove={() => { commit(items.filter((row) => taskKey(row) !== taskKey(sheet.edit))); setSheet(null) }}
-          onPreview={preview && (() => { setSide(sheet.edit.side); explore({ movement: preview }) })} />
+          onRemove={() => remove(sheet.edit)}
+          onPreview={(technique) => preview(sheet.edit, technique === "exercise" ? "shorten" : "lengthen")} />
       )}
     </main>
   )
