@@ -15,6 +15,8 @@ import { CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js"
 import { hasSides, targetById } from "@shared/catalog.js"
 import { BODY_CAMERA, BODY_FILES, OCCLUDED_TARGETS } from "@shared/body-map.js"
 import { BODY_BYTES } from "@shared/body-assets.js"
+import { VIEW_NEAR, VIEW_FAR } from "@shared/body-notes.js"
+import { drawAnnotation, focusPose, placeLabels } from "./body/focus.js"
 import { chooseBodyHit } from "@shared/body-pick.js"
 import {
   buildMarkState,
@@ -41,15 +43,20 @@ import "./body.css"
 
 const DRAG_PX = 8
 const MIN_Z = 1.7
-const MAX_Z = 4.8
 
 function megabytes(bytes) {
   return (bytes / 1048576).toFixed(1)
 }
 
-export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder = null, highlightTargets = null, reselecting, onSelect, readOnly = false }) {
+export function BodyStage({
+  chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder = null, highlightTargets = null,
+  reselecting, onSelect, readOnly = false, initialView, onPose, onPin, annotation,
+  selectedTargets, assessmentSpots,
+}) {
   const viewRef = useRef(null)
-  const propsRef = useRef({ chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, onSelect, readOnly })
+  const propsRef = useRef(null)
+  const overlayRef = useRef(null)
+  const resetRef = useRef(null)
   const paintRef = useRef(() => {})
   const yawRef = useRef(null)
   const zoomRef = useRef(null)
@@ -59,7 +66,10 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
   // 加载失败后整段初始化重来一遍的计数器（挂进大 effect 的依赖）。
   const [attempt, setAttempt] = useState(0)
 
-  propsRef.current = { chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, onSelect, readOnly }
+  propsRef.current = {
+    chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, onSelect, readOnly,
+    initialView, onPose, onPin, annotation, selectedTargets, assessmentSpots,
+  }
 
   useEffect(() => {
     const view = viewRef.current
@@ -90,6 +100,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
       unlisten.length = 0
       yawRef.current = null
       zoomRef.current = null
+      resetRef.current = null
       paintRef.current = () => {}
       if (view.dataset) {
         delete view.dataset.ready
@@ -151,6 +162,8 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
         })
         // 空列表 = 正常上色。有列表时只把这些目标留在原来的角色色，其余降到透视那一档。
         const focusKeys = highlightMarkKeys(current.highlightTargets)
+        const selected = highlightMarkKeys(current.selectedTargets)
+        const notes = new Map(current.assessmentSpots?.map((spot) => [markKey(spot.targetId, spot.side), spot]))
         const focusing = focusKeys.size > 0
         // 查看时不叠疼痛数字，退出后照旧。不另画一套带序号的肌肉标签。
         const painKeys = focusing ? null : painLabelKeys(markers, state, current.painByOrder, current.painKeyByOrder)
@@ -158,10 +171,20 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
           const role = resolvePaintRole(entry.id, entry.side, state)
           entry.material.color.setHex(hexForRole(role, entry.base))
           const order = ordersFor(entry.id, entry.side, state)
-          const label = labelAnchors.get(markKey(entry.id, entry.side))
+          const key = markKey(entry.id, entry.side)
+          const label = labelAnchors.get(key)
+          const spot = notes.get(key)
+          const paused = order.some((n) => current.items[n - 1]?.problem && !current.items[n - 1]?.done)
+          if (selected.has(key)) entry.material.color.setHex(0x008578)
+          else if (paused || spot) entry.material.color.setHex(0xc54433)
           if (!label) continue
           // 教学只用颜色区分目标与关联肌肉，关联列表的索引不是医嘱步骤号。
-          label.visible = !current.readOnly && order.length > 0
+          label.visible = !current.readOnly && (order.length > 0 || Boolean(spot))
+          if (spot) {
+            label.element.className = "body-stage-label is-review"
+            label.element.textContent = `${spot.pain != null ? `疼${spot.pain}` : "记"}${spot.pending ? " ?" : ""}`
+            continue
+          }
           if (label.visible) {
             paintOrderLabel(
               label,
@@ -172,6 +195,11 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
               current.painKeyByOrder,
               markKey(entry.id, entry.side),
             )
+            label.element.classList.toggle("is-selected", selected.has(key))
+            label.element.classList.toggle("is-review", paused)
+            if (paused) label.element.append(" !")
+          } else {
+            label.element.replaceChildren()
           }
         }
         // 深层肌肉被浅层盖住：单子上出现这类目标时自动「透视」，
@@ -179,7 +207,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
         const markedIds = new Set([state.chiefSiteId])
         for (const key of state.byKey.keys()) markedIds.add(String(key).split(":")[0])
         markedIds.delete(null)
-        const xray = !focusing && [...markedIds].some((id) => OCCLUDED_TARGETS.has(id))
+        const xray = !current.selectedTargets && !focusing && [...markedIds].some((id) => OCCLUDED_TARGETS.has(id))
         dimmedMaterials.clear()
         materialByTarget.clear()
         for (const entry of markers) materialByTarget.set(entry.id, entry.material)
@@ -202,6 +230,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
 
       paintRef.current = applyMarks
       applyMarks()
+      resetRef.current?.()
 
       pickAnchors = blueprint.picks
       view.dataset.picks = JSON.stringify(pickAnchors)
@@ -221,6 +250,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
       camera.position.set(BODY_CAMERA.x, BODY_CAMERA.y, BODY_CAMERA.z)
       camera.lookAt(0, BODY_CAMERA.lookY, 0)
 
+      const size = new Vector2()
       // 一帧内的标记、旋转、缩放和尺寸变化合并绘制；静止时不再申请下一帧。
       function invalidate() {
         if (stopped || frameId !== null) return
@@ -230,6 +260,9 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
           try {
             renderer.render(scene, camera)
             labelRenderer.render(scene, camera)
+            if (!modelInstance) return
+            if (propsRef.current.readOnly) drawAnnotation(overlayRef.current, propsRef.current.annotation, figure, camera, view)
+            else placeLabels(modelInstance.labelAnchors, camera, size.x, size.y)
           } catch {
             fail()
           }
@@ -271,25 +304,34 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
 
       const figure = new Group()
       scene.add(figure)
-      yawRef.current = (yaw) => {
-        figure.rotation.y = yaw
-        invalidate()
-      }
       let camZ = BODY_CAMERA.z
-      function setZoom(z) {
-        camZ = Math.min(MAX_Z, Math.max(MIN_Z, z))
-        camera.position.z = camZ
-        // 教学放大时跟随目标高度，避免颈部或足底被裁到画面外。
-        const { readOnly, chiefSiteId, chiefSide } = propsRef.current
-        if (readOnly) {
-          const anchors = modelInstance?.labelAnchors
-          const anchor = anchors?.get(markKey(chiefSiteId, chiefSide)) || anchors?.get(markKey(chiefSiteId, "left"))
-          const zoom = Math.max(0, 1 - camZ / BODY_CAMERA.z)
-          camera.position.y = BODY_CAMERA.y + ((anchor?.position.y ?? BODY_CAMERA.y) - BODY_CAMERA.y) * zoom
+      let focusCenter = null
+      function updatePose(yaw) {
+        figure.rotation.y = Math.atan2(Math.sin(yaw), Math.cos(yaw))
+        if (focusCenter) {
+          camera.position.copy(focusCenter).applyQuaternion(figure.quaternion)
+          camera.position.z += camZ
+          propsRef.current.onPose?.({ yaw: figure.rotation.y, distance: camZ })
+        } else {
+          camera.position.z = camZ
+          if (camZ >= BODY_CAMERA.z) camera.position.y = BODY_CAMERA.y
         }
+        camera.updateMatrixWorld()
         invalidate()
       }
-      zoomRef.current = (delta) => setZoom(camZ + delta)
+      yawRef.current = updatePose
+      resetRef.current = () => {
+        if (!propsRef.current.readOnly || !modelInstance) return
+        const pose = focusPose(modelInstance.labelAnchors, propsRef.current)
+        focusCenter = pose.center
+        camZ = pose.distance
+        updatePose(pose.yaw)
+      }
+      function setZoom(z) {
+        camZ = Math.min(VIEW_FAR, Math.max(focusCenter ? VIEW_NEAR : MIN_Z, z))
+        updatePose(figure.rotation.y)
+      }
+      zoomRef.current = (delta) => setZoom(camZ + delta * (focusCenter ? Math.min(1, camZ * 0.62) : 1))
 
       const pointer = new Vector2()
       const raycaster = new Raycaster()
@@ -300,15 +342,34 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
 
       function pick(clientX, clientY) {
         // 查看参与肌肉时点模型不派工、不点亮、不开弹层。转动和缩放仍走原来的拖拽。
-        if (propsRef.current.readOnly || highlightMarkKeys(propsRef.current.highlightTargets).size > 0) return
+        const current = propsRef.current
+        if (!current.onPin && (current.readOnly || highlightMarkKeys(current.highlightTargets).size > 0)) return
         const rect = renderer.domElement.getBoundingClientRect()
         if (rect.width < 1 || rect.height < 1) return
+        // 序号也能点：深层和背侧的标记不会被表面的另一块肌肉截走。
+        if (!current.onPin && modelInstance) {
+          for (const [key, label] of modelInstance.labelAnchors) {
+            if (!label.visible || label.element.style.visibility === "hidden") continue
+            const box = label.element.getBoundingClientRect()
+            if (!box.width || clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom) continue
+            const [id, side] = key.split(":")
+            current.onSelect?.(id, side === "mid" ? null : side)
+            return
+          }
+        }
         pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1
         pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1
-        figure.updateWorldMatrix(true)
+        figure.updateWorldMatrix(true, true)
         raycaster.setFromCamera(pointer, camera)
         // 透视开着时被调淡的组不参与点选：看得见谁就点得中谁，别让幽灵一样的浅层截走射线。
         const active = pickMeshes.filter((mesh) => !dimmedMaterials.has(mesh.material))
+        if (current.onPin) {
+          // 先取高亮网格（深层也能标），其次取可见的周围组织；空白不能写成坐标。
+          const hit = raycaster.intersectObjects(active.filter((mesh) => mesh.material.opacity > 0), false)[0]
+            || raycaster.intersectObject(figure, true).find((row) => row.object.material.opacity > 0)
+          current.onPin(hit ? roundPoint(figure.worldToLocal(hit.point.clone())) : null)
+          return
+        }
         const ranked = raycaster.intersectObjects(active, false).map((hit) => {
           const targetId = hit.object.userData.targetId
           return {
@@ -393,6 +454,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
           x: event.clientX,
           y: event.clientY,
           lastX: event.clientX,
+          lastY: event.clientY,
           turned: false,
         }
         try {
@@ -416,10 +478,13 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
         const dist = Math.hypot(event.clientX - drag.x, event.clientY - drag.y)
         if (dist > DRAG_PX) {
           drag.turned = true
-          figure.rotation.y += (event.clientX - drag.lastX) * 0.008
-          invalidate()
+          if (!focusCenter && camZ < BODY_CAMERA.z) {
+            camera.position.y = Math.min(1.55, Math.max(0.08, camera.position.y + (event.clientY - drag.lastY) * camZ * 0.61 / view.clientHeight))
+          }
+          updatePose(figure.rotation.y + (event.clientX - drag.lastX) * 0.008)
         }
         drag.lastX = event.clientX
+        drag.lastY = event.clientY
       }
 
       function onUp(event) {
@@ -466,6 +531,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
         const width = view.clientWidth
         const height = view.clientHeight
         if (width < 2 || height < 2 || !renderer || !labelRenderer) return
+        size.set(width, height)
         camera.aspect = width / height
         camera.updateProjectionMatrix()
         renderer.setSize(width, height, false)
@@ -513,11 +579,17 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
 
   useEffect(() => {
     paintRef.current()
-  }, [chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, readOnly])
+  }, [chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, readOnly, annotation, selectedTargets, assessmentSpots])
 
   return (
     <section className={phase === "failed" ? "body-stage is-failed" : "body-stage"}>
       <div className="body-stage-view" ref={viewRef} />
+      {readOnly ? (
+        <svg className="body-annotation" ref={overlayRef} aria-hidden="true" style={{ visibility: phase === "ready" ? "visible" : "hidden" }}>
+          <circle r="13" />
+          <path />
+        </svg>
+      ) : null}
       {reselecting && phase === "ready" ? <p className="body-stage-hint">再点一个地方，改要治的位置</p> : null}
       {phase === "ready" ? (
         <div className="body-stage-actions">
@@ -525,6 +597,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
           <button type="button" onClick={() => yawRef.current?.(Math.PI)}>背面</button>
           <button type="button" onClick={() => zoomRef.current?.(-0.35)}>靠近</button>
           <button type="button" onClick={() => zoomRef.current?.(0.35)}>远离</button>
+          {readOnly ? <button type="button" onClick={() => resetRef.current?.()}>复位</button> : null}
         </div>
       ) : null}
       {phase === "ready" ? (

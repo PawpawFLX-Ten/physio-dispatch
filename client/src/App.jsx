@@ -418,7 +418,6 @@ export default function App() {
     return (
       <>
       {demoNotice}
-      {undoBar}
       <ErrorBoundary
         key={entryId}
         fallback={({ retry }) => (
@@ -441,6 +440,7 @@ export default function App() {
       >
         <Suspense fallback={<main className="screen"><p>正在打开病人页…</p></main>}>
           <PatientDay
+            undoBar={undoBar}
             entryId={entryId}
             initial={entryInitial}
             focusItemId={entryFocusId}

@@ -104,7 +104,9 @@ try {
     return data
   }
   const doc = await api("/api/setup", { staffName: "云端主治" })
-  const aide = await api("/api/claim", { staffName: "云端助手" }, "aide")
+  const team = await api("/api/staff", { staffName: "云端助手" })
+  if (team.me.id !== doc.me.id || team.staff.length !== 2) throw new Error("添加实习生后主治身份改变或名单不对")
+  const aide = await api("/api/claim", { staffId: team.staff[1].id }, "aide")
   if (doc.hosting !== "cloudflare" || aide.hosting !== "cloudflare") throw new Error("云端视图缺少 hosting 标记")
   if (doc.authMode !== "public-demo" || aide.authMode !== "public-demo") throw new Error("公开演示标记未传给前端")
   const created = await api("/api/patients", { name: "云端模拟患者", conditionName: "左膝" })
@@ -119,7 +121,16 @@ try {
   const order = await api("/api/orders/dispatch", { ...input, token: preview.token })
   const firstId = order.entry.items[0].id
   const secondId = order.entry.items[1].id
-  await api(`/api/entries/${entryId}/items/${firstId}`, { patch: { position: "主治指定体位", instructions: "先核对患者及侧别，再按已培训的步骤执行。" } }, "doc", "PATCH")
+  const batch = await api(`/api/entries/${entryId}/body-batch`, {
+    targets: [{ itemId: firstId }, { targetId: "soleus", side: "left" }],
+    minutes: 9, expectedVersion: order.entry.version, assigneeId: aide.me.id,
+  })
+  if (batch.entry.items.length !== 3 || batch.entry.items[0].dose.minutes !== 9) throw new Error("云端人体多选未完整生效")
+  await api("/api/today/undo", { token: batch.undoToken })
+  const undo = await api(`/api/entries/${entryId}`, {}, "doc", "GET")
+  if (undo.entry.items.length !== 2 || undo.entry.items[0].dose.minutes !== 5) throw new Error("云端多选未完整撤销")
+  const teachingView = { targetId: "quad", side: "left", yaw: 0, distance: 1.08, point: { x: 0.1, y: 0.7, z: 0.08 } }
+  await api(`/api/entries/${entryId}/items/${firstId}`, { patch: { position: "主治指定体位", instructions: "先核对患者及侧别，再按已培训的步骤执行。", teachingView } }, "doc", "PATCH")
   try {
     await api(`/api/entries/${entryId}/items/${secondId}`, { patch: { done: true } }, "aide", "PATCH")
     throw new Error("前一步未完成却允许完成下一步")
@@ -156,6 +167,20 @@ try {
   await aidePage.getByRole("tab", { name: /我的任务/, selected: true }).waitFor()
   const card = aidePage.locator(`.execution-card[data-item="${firstId}"]`)
   await card.getByText("主治指定体位", { exact: false }).waitFor()
+  await doctorPage.locator(".today-row").filter({ hasText: "云端模拟患者" }).click()
+  await doctorPage.locator('.body-stage-view[data-ready="1"]').waitFor()
+  if (await doctorPage.getByRole("button", { name: /评估|记今天/ }).count()) throw new Error("公开演示不应显示评估和今日标记入口")
+  await doctorPage.getByRole("button", { name: "多选", exact: true }).click()
+  await doctorPage.getByLabel("按名称选部位").selectOption("soleus:left")
+  await doctorPage.screenshot({ path: path.join(dir, "demo-batch.png") })
+  await doctorPage.locator(".body-batch").getByRole("button", { name: "取消" }).click()
+  await doctorPage.getByRole("button", { name: "返回", exact: true }).click()
+  await doctorPage.locator(".team-load").waitFor()
+  await card.getByRole("button", { name: "看位置" }).click()
+  await aidePage.locator('.execution-teaching [data-ready="1"]').waitFor()
+  await aidePage.locator(".body-annotation circle[cx]").waitFor()
+  await aidePage.screenshot({ path: path.join(dir, "demo-location.png") })
+  await aidePage.getByRole("button", { name: "关闭", exact: true }).click()
   const action = aidePage.waitForResponse((response) => response.request().method() === "PATCH" && response.url().endsWith(`/items/${firstId}`))
   await card.getByRole("button", { name: "完成并下一步", exact: true }).click()
   const board = await (await action).json()
@@ -177,6 +202,7 @@ try {
   await stop()
   await start(config, port)
   const reopened = await api(`/api/entries/${entryId}`, undefined, "doc", "GET")
+  if (reopened.entry.items[0].teachingView?.point.y !== teachingView.point.y) throw new Error("重启后带教标注丢失")
   if (!reopened.entry.items[0].done || reopened.entry.items[1].canExecute !== true || reopened.entry.items[0].instructions !== "先核对患者及侧别，再按已培训的步骤执行。") throw new Error("重启后数据或顺序状态丢失")
   const exportedAgain = await api("/api/data/export", undefined, "doc", "GET")
   if (JSON.stringify(exported.days) !== JSON.stringify(exportedAgain.days)) throw new Error("重启前后派工数据不一致")

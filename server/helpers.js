@@ -12,6 +12,7 @@ import { sanitizePairings } from "../shared/pairings.js"
 import { canonicalTodayMarks, withoutTodayMarkFields } from "../shared/today-marks.js"
 import { normalizePatientCode } from "../shared/patients.js"
 import { assessmentOf, instructionFields } from "../shared/workflow.js"
+import { problemViewFields } from "../shared/body-notes.js"
 
 export function id() {
   return crypto.randomUUID()
@@ -246,6 +247,7 @@ export function sanitizeDayEntry(entry, staffIds, authMode) {
           completedBy: typeof item.completedBy === "string" ? item.completedBy : null,
           completedAt: done && typeof item.completedAt === "string" ? item.completedAt : null,
           problem: typeof item.problem === "string" ? item.problem.slice(0, 500) : "",
+          ...problemViewFields(item),
           problemBy: staffIds.has(item.problemBy) ? item.problemBy : null,
           ...sanitizeStartedFields({ ...item, done }, staffIds),
           ...sanitizeItemEquipment(item, technique),

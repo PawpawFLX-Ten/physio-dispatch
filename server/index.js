@@ -61,6 +61,7 @@ app.get("/api/health", (_req, res) => res.json({ ok: true }))
 app.get("/api/session", asyncRoute((req) => store.view(String(req.query.deviceId || ""))))
 app.post("/api/setup", asyncRoute((req) => store.setup(req.body)))
 app.post("/api/claim", asyncRoute((req) => store.claim(req.body)))
+app.post("/api/staff", asyncRoute((req) => store.addStaff(req.body)))
 // 导入要先认身份再解析大请求体：身份在 query 里（此时 body 还没解，解析也拿不到）。
 app.post(
   "/api/data/import",
@@ -105,6 +106,7 @@ app.post("/api/orders/preview", asyncRoute((req) => store.previewOrder(req.body)
 app.post("/api/orders/dispatch", asyncRoute((req) => store.dispatchOrder(req.body)))
 app.post("/api/entries/:id/workflow", asyncRoute((req) => store.configureWorkflow({ ...req.body, entryId: req.params.id })))
 app.post("/api/entries/:id/assessment", asyncRoute((req) => store.setAssessment({ ...req.body, entryId: req.params.id })))
+app.post("/api/entries/:id/body-batch", asyncRoute((req) => store.applyBodyBatch({ ...req.body, entryId: req.params.id })))
 app.post("/api/today/entries/repeat-last", asyncRoute((req) => store.repeatLastDay(req.body)))
 app.post("/api/today/entries/carry-unfinished", asyncRoute((req) => store.carryUnfinished(req.body)))
 app.post("/api/today/reassign-open", asyncRoute((req) => store.reassignOpen(req.body)))

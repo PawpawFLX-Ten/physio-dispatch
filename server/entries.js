@@ -22,6 +22,7 @@ import { parseTodayMark, sanitizeTodayMarks, todayMarkKey } from "../shared/toda
 import { normalizePatientCode, patientCodeOf, patientIdentityClash, patientIdentityMessage } from "../shared/patients.js"
 import { assertExpectedVersion, bumpEntryVersion, entryVersion, fail, id, normalizeSide, todayKey } from "./helpers.js"
 import { instructionFields } from "../shared/workflow.js"
+import { bodyViewOf, problemViewFields } from "../shared/body-notes.js"
 
 // 同名患者必须是另一个人：姓名+编号相同（或都没编号）的两条档案现场没法核对，不建也不改成这样。
 export function assertPatientIdentity(store, name, code, exceptId = null) {
@@ -76,7 +77,7 @@ function renewItem(item, assignee) {
     dose: structuredClone(item.dose),
     ...equipmentFieldsOf(item),
     assigneeId: assignee?.id || item.assigneeId || null,
-    ...(!item.done && item.problem ? { problem: item.problem, problemBy: item.problemBy || null } : {}),
+    ...(!item.done && item.problem ? { problem: item.problem, problemBy: item.problemBy || null, ...problemViewFields(item) } : {}),
     done: false,
     completedBy: null,
     completedAt: null,
@@ -284,6 +285,13 @@ function focusOf(entry) {
 // 单子改了会偏离病症存档的内容：下次离开要重新问「记回病症吗」。
 function touchDiverged(entry) {
   entry.divergedAcked = false
+}
+
+// 只填姓名开单时，点人体和「说一句」都用首次选定的主诉替换占位名。
+function unnamedCondition(store, entry) {
+  if (entry.conditionIds.length !== 1) return null
+  const condition = store.condition(store.patient(entry.patientId), entry.conditionIds[0])
+  return condition?.name === "新病症" ? condition : null
 }
 
 export const entryMethods = {
@@ -601,7 +609,7 @@ export const entryMethods = {
         entry,
         input,
         previous,
-        fallbackTechnique: previous?.technique || "massage",
+        fallbackTechnique: previous?.technique === "equipment" ? "massage" : previous?.technique,
         inheritPrevious: false,
         options: { fallbackChiefSide, unitUsage },
       })
@@ -624,6 +632,8 @@ export const entryMethods = {
     if (chiefChange) {
       entry.chiefSiteId = chiefChange.chiefSiteId
       entry.chiefSide = chiefChange.chiefSide
+      const unnamed = unnamedCondition(this, entry)
+      if (unnamed) unnamed.name = targetTitle(entry.chiefSiteId, entry.chiefSide)
     }
     entry.items.push(...prepared)
     touchDiverged(entry)
@@ -631,6 +641,60 @@ export const entryMethods = {
     this.save()
     this.audit(deviceId, "说一句加项", { 项数: prepared.length })
     return this.entryView(deviceId, entry.id)
+  },
+
+  // 人体多选：按点选顺序追加新部位，原有项目原位更新。先校验整组，最后只保存一次。
+  applyBodyBatch({ deviceId, entryId, expectedVersion, targets, technique, direction, minutes, assigneeId }) {
+    const staff = this.requireStaff(deviceId)
+    const entry = this.entryById(entryId)
+    if (!Number.isInteger(expectedVersion)) fail(400, "请重新选择部位")
+    assertExpectedVersion(entry, expectedVersion)
+    if (!entry.chiefSiteId) fail(400, "请先点要治的地方")
+    if (!Array.isArray(targets) || !targets.length || targets.length > 100) fail(400, "一次请选择 1 到 100 项")
+    if (technique !== undefined && !TECHNIQUES.some((t) => t.id === technique && t.id !== "equipment")) fail(400, "请选手动项目")
+    if (direction !== undefined && !DIRECTIONS.some((d) => d.id === direction)) fail(400, "方向不对")
+    if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > 240)) fail(400, "时长需为 1 到 240 分钟")
+    const assignee = this.checkAssignee(assigneeId)
+    const edits = new Map()
+    const added = []
+    const patch = {
+      ...(technique ? { technique } : {}), ...(direction ? { direction } : {}),
+      ...(minutes ? { dose: { minutes } } : {}), ...(assignee ? { assigneeId: assignee.id } : {}),
+    }
+    for (const row of targets) {
+      if (row?.itemId) {
+        const item = entry.items.find((existing) => existing.id === row.itemId)
+        if (!item || edits.has(item.id)) fail(409, "项目已变化或重复，请重新选择")
+        if (item.done || item.startedAt || item.problem || item.technique === "equipment" || item.equipmentTypeId) {
+          fail(409, "已完成、暂停或设备项目不能批量修改")
+        }
+        edits.set(item.id, { ...item, ...patch })
+      } else {
+        const { targetId, side } = row || {}
+        const target = workTargetOrThrow(targetId)
+        if (hasSides(target) ? !["left", "right"].includes(side) : side != null) fail(400, "请核对侧别")
+        const same = (item) => item.targetId === targetId && (!item.side || item.side === side) && item.technique !== "equipment"
+        if (entry.items.some(same) || added.some(same)) fail(409, "该处已有项目，请从清单选择")
+        const normalized = prepareNewItem({ store: this, staff, entry, input: { targetId, side, ...patch } })
+        added.push({
+          id: id(), conditionId: focusOf(entry), sourceItemId: null, ...normalized,
+          done: false, completedBy: null, completedAt: null,
+        })
+      }
+    }
+    const items = entry.items.map((item) => edits.get(item.id) || item).concat(added)
+    if (JSON.stringify(entry.items) === JSON.stringify(items)) return this.entryView(deviceId, entry.id)
+    const snapshot = structuredClone(entry)
+    entry.items = items
+    if (added.length || technique || direction || minutes) touchDiverged(entry)
+    if (assignee || added.length) entry.supervisorId = staff.id
+    bumpEntryVersion(entry)
+    this.save()
+    const undoToken = this.registerUndo(deviceId, {
+      kind: "restore", entryId, expectedVersion: entryVersion(entry), snapshot, label: "人体批量安排",
+    })
+    this.audit(deviceId, "人体批量安排", { 新增: added.length, 修改: edits.size, 派给: assignee?.name })
+    return { ...this.entryView(deviceId, entryId), undoToken }
   },
 
   setPatientNote({ deviceId, patientId, note }) {
@@ -785,15 +849,14 @@ export const entryMethods = {
     const entry = this.entryById(entryId)
     const nextSide = normalizeSide(side)
     // 只输名字建的新病人病症还叫「新病症」：定了要治的地方后自动改成可读的名字（如「左膝」）。
-    const soleCondition = entry.conditionIds.length === 1 ? this.condition(this.patient(entry.patientId), entry.conditionIds[0]) : null
-    const needsRename = Boolean(soleCondition && soleCondition.name === "新病症")
+    const unnamed = unnamedCondition(this, entry)
     // 重复点同一个位置（点选时常见）不写盘、不推版本。
-    if (entry.chiefSiteId === targetId && (entry.chiefSide || null) === nextSide && !needsRename) {
+    if (entry.chiefSiteId === targetId && (entry.chiefSide || null) === nextSide && !unnamed) {
       return this.entryView(deviceId, entry.id)
     }
     entry.chiefSiteId = targetId
     entry.chiefSide = nextSide
-    if (needsRename) soleCondition.name = targetTitle(targetId, nextSide)
+    if (unnamed) unnamed.name = targetTitle(targetId, nextSide)
     touchDiverged(entry)
     bumpEntryVersion(entry)
     this.save()
@@ -812,8 +875,9 @@ export const entryMethods = {
       entry,
       input: { ...input, targetId, side },
       previous,
-      fallbackTechnique: previous?.technique || "massage",
-      inheritPrevious: true,
+      // 手动点选只沿用上一项的手法。设备必须显式选择，不能生成没有类型和机台的器械项。
+      fallbackTechnique: previous?.technique === "equipment" ? "massage" : previous?.technique,
+      inheritPrevious: previous?.technique !== "equipment",
       options: { unitUsage: equipmentUsageToday(this) },
     })
     const item = {
@@ -899,7 +963,7 @@ export const entryMethods = {
     // 仅今日单的执行按钮可以复用本机已加载的目录。其它设备刚写过、跨天、
     // 重启或切换身份都退回完整响应，不能用新 revision 掩盖过期档案。
     const result = () => {
-      if (!todayBase || !Object.keys(patch).every((key) => ["done", "started", "problem"].includes(key))) {
+      if (!todayBase || !Object.keys(patch).every((key) => ["done", "started", "problem", "problemView"].includes(key))) {
         return this.entryView(deviceId, entry.id)
       }
       // 即便需要补齐目录，首页也不需要整单、就诊历史或评估笔记。
@@ -955,6 +1019,21 @@ export const entryMethods = {
       if (typeof patch.problem !== "string") fail(400, "问题格式不对")
       candidate.problem = patch.problem.trim().slice(0, 500)
       candidate.problemBy = candidate.problem ? staff.id : null
+      delete candidate.problemView
+      if (patch.problemView != null) {
+        const view = bodyViewOf(patch.problemView, item)
+        if (!candidate.problem || !view?.point) fail(400, "请在当前任务上重新标出疑问位置")
+        candidate.problemView = view
+      }
+    } else if (hasOwn(patch, "problemView")) {
+      fail(400, "请同时填写反馈")
+    }
+    if (hasOwn(patch, "teachingView")) {
+      const view = bodyViewOf(patch.teachingView, item)
+      if (patch.teachingView != null && !view) fail(400, "标注与这个部位不符，请重新定位")
+      if (JSON.stringify(view) !== JSON.stringify(item.teachingView ?? null)) touched = true
+      if (view) candidate.teachingView = view
+      else delete candidate.teachingView
     }
 
     if (hasOwn(patch, "technique") && candidate.technique !== patch.technique) {
@@ -1038,7 +1117,11 @@ export const entryMethods = {
         side = side || normalizeSide(entry.chiefSide)
         if (!side) fail(400, "请选择左侧或右侧")
       }
-      if (side !== (candidate.side || null)) touched = true
+      if (side !== (candidate.side || null)) {
+        touched = true
+        delete candidate.teachingView
+        delete candidate.problemView
+      }
       // 改侧别时把这一项主目标上的「今天」标记迁到新侧：
       // 原侧标记留着会变成新侧完全看不到的孤儿；新侧已有标记则保留新侧、丢掉旧的。
       if (side && side !== (item.side || null)) {
@@ -1118,6 +1201,8 @@ export const entryMethods = {
     if (JSON.stringify(candidate) === JSON.stringify(item)) return result()
 
     Object.assign(item, candidate)
+    if (!candidate.teachingView) delete item.teachingView
+    if (!candidate.problemView) delete item.problemView
     if (patientAssigneeId) this.patient(entry.patientId).lastAssigneeId = patientAssigneeId
     if (touched) touchDiverged(entry)
     // started/完成状态变化也要推进版本号，但不触发 diverged。
@@ -1237,6 +1322,7 @@ export const entryMethods = {
       completedBy: typeof item.completedBy === "string" ? item.completedBy : null,
       completedAt: item.done && typeof item.completedAt === "string" ? item.completedAt : null,
       problem: typeof item.problem === "string" ? item.problem.trim().slice(0, 500) : "",
+      ...problemViewFields(item),
       problemBy: this.state.staff.some((person) => person.id === item.problemBy) ? item.problemBy : null,
       // 撤销不恢复旧锁：被删时若还在使用，插回后必须重新确认机台空闲再开始。
       startedAt: null,

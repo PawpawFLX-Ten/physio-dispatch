@@ -2,7 +2,7 @@ import { useState } from "react"
 import { directionLabel, doseLabel, techniqueLabel } from "@shared/catalog.js"
 import { patientTitle } from "@shared/patients.js"
 import { instructionFields, sideReminder } from "@shared/workflow.js"
-import { TeachingTools } from "./TeachingSheet.jsx"
+import { LocationTool, TeachingTools } from "./TeachingSheet.jsx"
 
 function textOf(value) {
   return typeof value === "string" ? value.trim() : ""
@@ -23,8 +23,10 @@ export function ExecutionCard(props) {
   return <ExecutionTask key={`${task.entryId}:${task.itemId || task.id || task.order}`} {...props} />
 }
 
-function ExecutionTask({ task, current, busy, busyAction = null, locked = false, problem = "", onProblemChange, onOpen, onPatch, onCollapse }) {
+function ExecutionTask({ task, current, busy, busyAction = null, locked = false, problem, onProblemChange, onOpen, onPatch, onCollapse }) {
   const [report, setReport] = useState(false)
+  const feedback = problem?.text || ""
+  const problemView = problem?.view
   const equipment = task.technique === "equipment" || Boolean(task.equipmentTypeId)
   const started = Boolean(task.startedAt)
   const paused = task.state === "review" || Boolean(task.problem)
@@ -94,13 +96,21 @@ function ExecutionTask({ task, current, busy, busyAction = null, locked = false,
         {report ? (
           <form className="execution-report" onSubmit={async (event) => {
             event.preventDefault()
-            if (busy || locked || !problem.trim()) return
-            const ok = await onPatch({ problem: problem.trim() })
-            if (ok) { setReport(false); onProblemChange("") }
+            if (busy || locked || !feedback.trim()) return
+            const ok = await onPatch({ problem: feedback.trim(), problemView })
+            if (ok) { setReport(false); onProblemChange(null) }
           }}>
-            <label className="field">请联系{task.supervisorName || "主治"}并说明问题<textarea rows={2} maxLength={500} value={problem} required disabled={busy} onChange={(event) => onProblemChange(event.target.value)} /></label>
+            <label className="field">请联系{task.supervisorName || "主治"}并说明问题<textarea rows={2} maxLength={500} value={feedback} required disabled={busy || locked} onChange={(event) => onProblemChange({ text: event.target.value, view: problemView })} /></label>
+            <div className="location-controls">
+              <LocationTool
+                title={problemView ? "已附位置 · 调整" : "标出疑问位置"} task={task}
+                view={problemView || (task.teachingView && { ...task.teachingView, point: null, end: null })}
+                feedback pending={busy || locked} onSave={(view) => onProblemChange({ text: feedback, view })}
+              />
+              {problemView ? <button type="button" onClick={() => onProblemChange({ text: feedback })}>移除位置</button> : null}
+            </div>
             <p className="muted">反馈后暂停此项，主治处理后恢复。{started ? "设备不会自动结束，请先处理现场。" : ""}</p>
-            <button type="submit" className="secondary" disabled={busy || locked || !problem.trim()}>{busyAction === "problem" ? "正在反馈…" : "反馈并暂停此项"}</button>
+            <button type="submit" className="secondary" disabled={busy || locked || !feedback.trim()}>{busyAction === "problem" ? "正在反馈…" : "反馈并暂停此项"}</button>
           </form>
         ) : null}
       </div>

@@ -2,6 +2,7 @@ import crypto from "node:crypto"
 import { buildOrderDraft } from "../shared/order-command.js"
 import { EQUIPMENT_TYPES, equipmentSummaryForItem } from "../shared/equipment.js"
 import { instructionFields } from "../shared/workflow.js"
+import { problemViewFields } from "../shared/body-notes.js"
 import { prepareNewItem } from "./entries.js"
 import { bumpEntryVersion, entryVersion, fail, id } from "./helpers.js"
 
@@ -60,7 +61,7 @@ export const orderCommandMethods = {
           previous: existing || null, fallbackTechnique: "massage", inheritPrevious: false,
           options: { fallbackChiefSide: draft.chiefSide, unitUsage: usage } })
         if (normalized.equipmentUnitId) usage[normalized.equipmentUnitId] = (usage[normalized.equipmentUnitId] || 0) + 1
-        return {
+        const result = {
           ...existing, ...normalized, ...instructionFields(item),
           id: item.id, conditionId, sourceItemId: existing?.sourceItemId || null,
           done: Boolean(existing?.done), completedAt: existing?.completedAt || null,
@@ -70,6 +71,9 @@ export const orderCommandMethods = {
           provenance: item.provenance || "沿用今天",
           equipmentSummary: typed ? equipmentSummaryForItem(normalized) : "",
         }
+        if (!normalized.teachingView) delete result.teachingView
+        delete result.problemView
+        return { ...result, ...problemViewFields(item) }
       } catch (error) {
         draft.issues.push(error.message)
         return item

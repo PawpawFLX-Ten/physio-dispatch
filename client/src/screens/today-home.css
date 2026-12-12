@@ -139,7 +139,102 @@
 .today-shift .today-remember-actions { flex: none; }
 .today-shift .today-remember .today-gear { font-size: 14px; }
 .today-home-head + .today-scroll { padding-bottom: env(safe-area-inset-bottom); }
-.today-home-head + .today-scroll:has(+ .dock) { padding-bottom: 0; }
+.dispatch-today, .team-invite, .dispatch-review, .todo-progress, .team-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+}
+.dispatch-today {
+  background: #104e49;
+  color: white;
+  padding: 14px 14px 14px 16px;
+  margin: 0 0 10px;
+  border-radius: 18px;
+}
+.dispatch-today strong { display: block; font-size: 19px; }
+.dispatch-today span { display: block; margin-top: 4px; font-size: 14px; color: #c8eae1; }
+.dispatch-today button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 16px;
+  min-height: 50px;
+  border-radius: 14px;
+  border: 0;
+  background: #d5f3d7;
+  color: #133f3b;
+  font-weight: 700;
+}
+.dispatch-today svg { width: 18px; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.team-invite, .dispatch-review {
+  background: var(--accent-bg);
+  color: var(--home-action);
+  padding: 10px 12px;
+  min-height: 52px;
+  font-size: 16px;
+  border-radius: 14px;
+}
+.team-invite strong { white-space: nowrap; }
+.team-invite strong::before { content: "＋ "; }
+.team-invite span, .dispatch-review span { font-size: 14px; }
+.dispatch-review { background: var(--danger-bg); color: var(--danger-strong); }
+.team-load {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  overflow-x: auto;
+  gap: 6px;
+  text-align: left;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  touch-action: pan-x pan-y;
+}
+.team-load span {
+  flex: 1 0 auto;
+  display: grid;
+  gap: 1px;
+  padding: 8px 12px;
+  background: var(--accent-bg);
+  color: var(--home-action);
+  border-radius: 12px;
+  font-size: 16px;
+}
+.team-load strong { max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-load small { font-size: 14px; color: var(--ink-list); }
+.team-plus { width: 44px; min-height: 52px; border: 1px solid var(--line); background: var(--card); border-radius: 12px; }
+.team-sheet .stack { margin-top: 12px; }
+.team-sheet p { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.team-sheet .primary { color: white; }
+.todo-progress {
+  gap: 14px;
+  margin: 0 0 10px;
+  padding-inline: 4px;
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--muted);
+}
+.todo-progress strong { color: var(--ink); font-size: 20px; }
+.todo-progress progress { min-width: 0; height: 9px; flex: 1; accent-color: var(--accent); }
+.today-my-queue .execution-card.is-current {
+  padding: 0;
+  gap: 14px;
+  border: 0;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.execution-card.is-current > * { margin-inline: 14px; }
+.execution-card.is-current > .execution-head { margin: 0; padding: 6px 14px 12px; background: #104e49; color: white; }
+.execution-card.is-current .execution-status, .execution-card.is-current .execution-bed { color: #d6f3ee; }
+.execution-card.is-current .execution-step { background: #d5f3d7; color: #133f3b; }
+.execution-card.is-current .execution-target { font-size: 29px; }
+.execution-card.is-current .execution-patient::after { border-color: #c5e4df; }
+.execution-card.is-current .execution-foot { padding-bottom: 14px; }
+.execution-card .execution-tools button { color: var(--home-action); }
 
 .today-shift .today-empty {
   margin: clamp(16px, 10vh, 88px) auto 0;
@@ -173,6 +268,15 @@
   font-size: 18px;
   color: var(--ink-list);
 }
+.today-patient-list .today-count {
+  border-radius: 9px;
+  background: var(--card-2);
+  color: var(--ink-list);
+  padding: 4px 8px;
+  font-size: 15px;
+}
+.today-patient-list .today-count.is-done { background: var(--accent-bg); color: var(--home-action); }
+.today-patient-list .today-count.is-done::before { content: "✓ "; }
 
 .today-patient-heading {
   display: flex;
@@ -194,14 +298,6 @@
 
 .today-patient-list .today-review { padding: 3px 8px; }
 
-.today.screen > .dock {
-  margin-top: 0;
-  padding-top: 6px;
-  padding-bottom: calc(10px + env(safe-area-inset-bottom));
-}
-
-.today.screen > .dock .primary { min-height: 50px; color: white; }
-
 /* 撤销条来自 App；只在今日单上让它尽量用一行，避免遮住短屏里的任务。 */
 .today-last-action:has(+ .today) {
   width: min(398px, calc(100% - 32px));
@@ -209,7 +305,7 @@
   overflow: auto;
   flex-wrap: nowrap;
   padding: 4px 10px;
-  bottom: calc(72px + env(safe-area-inset-bottom));
+  bottom: calc(10px + env(safe-area-inset-bottom));
   overflow-wrap: anywhere;
 }
 
@@ -218,6 +314,10 @@
 @media (max-width: 360px) {
   .today-home-title, .today-home-nav { gap: 5px; }
   .today-home-title h1 { font-size: 23px; }
+  .dispatch-today { padding: 10px; }
+  .dispatch-today button { padding: 0 10px; }
+  .dispatch-today strong { font-size: 17px; }
+  .dispatch-today span, .team-invite span { font-size: 13px; }
   .today-home-title time { font-size: 13px; }
   .today-home-nav .today-tab, .today-home-more { font-size: 15px; padding: 0 5px; }
   .today-shift .today-row { padding: 9px 10px; }
@@ -228,9 +328,9 @@
   .today.screen { padding-top: env(safe-area-inset-top); }
   .today-home-title h1 { font-size: 22px; }
   .today-home-nav { margin: 0 0 5px; }
-  .today.screen > .dock { padding-block: 3px calc(3px + env(safe-area-inset-bottom)); }
-  .today.screen > .dock .primary { min-height: 44px; padding-block: 6px; }
-  .today-last-action:has(+ .today) { bottom: calc(52px + env(safe-area-inset-bottom)); }
+  .dispatch-today { padding: 4px 10px; margin-bottom: 4px; }
+  .dispatch-today span { display: none; }
+  .dispatch-today button { min-height: 44px; }
 }
 
 @media print {

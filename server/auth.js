@@ -31,6 +31,18 @@ export const authMethods = {
     return this.view(deviceId)
   },
 
+  // 开单人在自己的手机上添加执行人，当前手机仍绑定开单人。
+  addStaff({ deviceId, staffName }) {
+    this.requireStaff(deviceId)
+    const name = typeof staffName === "string" ? staffName.trim() : ""
+    if (!name || name.length > 30) fail(400, "请填写 1 到 30 字的名字")
+    if (this.state.staff.some((row) => row.name === name)) fail(409, "名单里已有这个名字，可直接派工")
+    this.state.staff.push({ id: id(), name })
+    this.save()
+    this.audit(deviceId, "添加执行人", { 名字: name })
+    return this.view(deviceId)
+  },
+
   claim({ deviceId, staffId, staffName }) {
     if (!this.state.staff.length) fail(401, "请先建立员工名字")
     let staff = staffId ? this.state.staff.find((item) => item.id === staffId) : null

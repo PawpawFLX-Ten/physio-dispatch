@@ -120,6 +120,7 @@ export const api = {
   session: () => request(withDevice("/api/session")),
   setup: (staffName) => request("/api/setup", { method: "POST", body: { staffName } }),
   claim: (body) => request("/api/claim", { method: "POST", body }),
+  addStaff: (staffName) => request("/api/staff", { method: "POST", body: { staffName } }),
   // code 是就诊编号：同名患者靠它区分，可留空（已有同名时服务端会要求填）。
   createPatient: (name, conditionName, code) => request("/api/patients", { method: "POST", body: { name, conditionName, code } }),
   createPatientFromTemplate: (name, templateId, side, code, assigneeId) =>
@@ -135,6 +136,9 @@ export const api = {
   configureWorkflow: (entryId, input) => request(`/api/entries/${entryId}/workflow`, { method: "POST", body: input }),
   setAssessment: (entryId, assessment, expectedVersion) =>
     request(`/api/entries/${entryId}/assessment`, { method: "POST", body: { assessment, expectedVersion } }),
+  setAssessmentSpot: (entryId, spot, expectedVersion) =>
+    request(`/api/entries/${entryId}/assessment`, { method: "POST", body: { spot, expectedVersion } }),
+  applyBodyBatch: (entryId, body) => request(`/api/entries/${entryId}/body-batch`, { method: "POST", body }),
   // 常见搭配：整张表一次存下，覆盖默认。
   savePairings: (pairings) => request("/api/pairings", { method: "POST", body: { pairings } }),
   quickAdd: (entryId, parsed) =>

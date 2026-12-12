@@ -65,11 +65,41 @@ const pendingActionText = {
   save: "正在保存",
 }
 
+function TeamStrip({ staff, groups, onTeam, onAdd }) {
+  if (staff.length === 1) {
+    return (
+      <button className="team-invite" type="button" aria-label="添加实习生" onClick={onAdd} aria-haspopup="dialog">
+        <strong>添加实习生</strong>
+        <span>在另一台手机接收任务</span>
+      </button>
+    )
+  }
+  const loads = new Map(groups.map((row) => [row.staffId, row]))
+  return (
+    <section className="team-strip" aria-label="人员负荷">
+      <button type="button" className="team-load" onClick={onTeam} aria-label="按人查看剩余工作量">
+        {[...staff, ...(loads.has(null) ? [{ id: null, name: "未派" }] : [])].map(({ id, name }) => {
+          const group = loads.get(id)
+          return (
+            <span key={id || "unassigned"}>
+              <strong>{name}</strong>
+              <small>{group?.open ? `${group.open} 项${group.minutes ? ` · ${group.minutes} 分` : ""}` : "空闲"}</small>
+            </span>
+          )
+        })}
+      </button>
+      <button type="button" className="team-plus" aria-label="添加实习生" aria-haspopup="dialog" onClick={onAdd}>＋</button>
+    </section>
+  )
+}
+
 export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRememberDone, onUndoable, onRefresh, onSnap, onOpen }) {
   const today = useMemo(() => snap.today || [], [snap.today])
   const [banner, setBanner] = useState("")
   const [error, setError] = useState("")
   const [settings, setSettings] = useState(false)
+  const [addingStaff, setAddingStaff] = useState(false)
+  const [staffName, setStaffName] = useState("")
   // 「安排」是加入病人和吩咐合并后的唯一入口；面板常驻（hidden），误关草稿不丢。
   const [arrangeOpen, setArrangeOpen] = useState(false)
   const [commandNotice, setCommandNotice] = useState("")
@@ -90,7 +120,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   const pendingRef = useRef(false)
   const [pending, setPending] = useState(false)
   const { ref: scrollRef, pull, refreshing } = usePullToRefresh({
-    enabled: !arrangeOpen && !settings && !handoffGroup && !moreOpen,
+    enabled: !arrangeOpen && !settings && !handoffGroup && !moreOpen && !addingStaff,
     onRefresh,
     onSuccess: () => {
       setBanner("")
@@ -100,7 +130,12 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   })
 
   // 返回键 / Escape 关弹层，而不是退出应用。
-  useBackLayer(arrangeOpen || settings || Boolean(handoffGroup) || moreOpen, () => {
+  useBackLayer(arrangeOpen || settings || Boolean(handoffGroup) || moreOpen || addingStaff, () => {
+    if (addingStaff) {
+      setAddingStaff(false)
+      setError("")
+      return
+    }
     setMoreOpen(false)
     setArrangeOpen(false)
     setSettings(false)
@@ -321,6 +356,23 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   const shown = Math.min(pull, PULL_LIMIT)
   const hint = refreshing ? "正在刷新" : pull > 56 ? "松开刷新" : "下拉刷新"
   const myOpenCount = myTasks !== null ? myOpenTasks.length : mineCount
+  const total = today.reduce((count, entry) => count + entry.total, 0)
+  const done = today.reduce((count, entry) => count + entry.doneCount, 0)
+  const reviews = today.reduce((count, entry) => count + entry.needsReview, 0)
+  const firstReview = today.find((entry) => entry.firstProblemItemId)
+
+  function addStaff(event) {
+    event.preventDefault()
+    const name = staffName.trim()
+    if (!name) return
+    run(async () => {
+      const next = await api.addStaff(name)
+      onSnap(next)
+      setAddingStaff(false)
+      setStaffName("")
+      setCommandNotice(`已添加${name}，现在可以派工`)
+    })
+  }
 
   function selectTodayView(nextView) {
     setMoreOpen(false)
@@ -429,7 +481,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
           </button>
         </div>
         <div className="today-home-status">
-          {error && !arrangeOpen && !settings && !handoffGroup ? (
+          {error && !arrangeOpen && !settings && !handoffGroup && !addingStaff ? (
             <p className="error today-error" role="alert">{error}</p>
           ) : null}
           {live === false ? (
@@ -441,6 +493,18 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
             <p className={`today-changedby${syncPhase === "failed" ? " is-failed" : ""}`} role="status">{syncNotice}</p>
           ) : null}
         </div>
+        {!mineOnly ? (
+          <div className="dispatch-today">
+            <div>
+              <strong>{today.length} 位患者 · {total - done} 项待做</strong>
+              <span>{total ? `已完成 ${done} / ${total} 项` : "点人体开单，复诊可照上次"}</span>
+            </div>
+            <button type="button" aria-haspopup="dialog" aria-expanded={arrangeOpen} onClick={() => setArrangeOpen(true)}>
+              <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 3v14M3 10h14" /></svg>
+              安排
+            </button>
+          </div>
+        ) : null}
       </header>
       <div className="today-scroll" ref={scrollRef}>
         <div className="pull-label" style={{ height: shown }} aria-live="polite">
@@ -575,6 +639,13 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
             )
           ) : mineOnly && myTasks !== null ? (
             <section className="today-my-queue" aria-label="我的任务">
+              {myTasks.length ? (
+                <div className="todo-progress">
+                  <span>待做 <strong>{myOpenCount}</strong></span>
+                  <progress aria-label="我的完成进度" value={myCompletedCount} max={myTasks.length} />
+                  <span>完成 {myCompletedCount}/{myTasks.length}</span>
+                </div>
+              ) : null}
               {/* 保存期间队列共用一把写锁：其他按钮明确禁用，并说清在等什么。 */}
               {busyTaskId ? <p className="today-my-saving" role="status">{`${pendingActionText[busyAction] || pendingActionText.save}，其他操作稍候…`}</p> : null}
               {myOpenTasks.length ? (
@@ -621,7 +692,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                           busy={busy}
                           busyAction={busy ? busyAction : null}
                           locked={locked}
-                          problem={feedbackDrafts[key] || ""}
+                          problem={feedbackDrafts[key]}
                           onProblemChange={(value) => setFeedbackDrafts((current) => ({ ...current, [key]: value }))}
                           onCollapse={!isCurrent && !inUse ? () => setExpandedKeys((current) => {
                             const next = new Set(current)
@@ -642,9 +713,6 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                   <button type="button" className="today-gear" onClick={() => selectTodayView("all")}>查看全部患者</button>
                 </div>
               )}
-              {myCompletedCount && myOpenTasks.length ? (
-                <p className="today-my-completed">{`已完成 ${myCompletedCount} 项`}</p>
-              ) : null}
             </section>
           ) : staffView ? (
             byStaff.length === 0 ? (
@@ -693,6 +761,13 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
             )
           ) : (
             <div className="today-list today-patient-list">
+              {firstReview ? (
+                <button className="dispatch-review" type="button" onClick={() => onOpen(firstReview.id, undefined, firstReview.firstProblemItemId)}>
+                  <strong>{reviews} 项反馈待处理</strong><span>查看第一项 ›</span>
+                </button>
+              ) : null}
+              <TeamStrip staff={snap.staff} groups={byStaff} onTeam={() => selectTodayView("staff")}
+                onAdd={() => { setError(""); setAddingStaff(true) }} />
               {today.length >= 8 || todayQuery ? (
                 <input
                   className="today-search today-filter"
@@ -710,7 +785,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                     <button type="button" className="secondary today-clear-search" onClick={() => setTodayQuery("")}>
                       清除搜索
                     </button>
-                  ) : !mineOnly ? <span>点「安排」添加患者</span> : null}
+                  ) : !mineOnly ? <span>点「安排」搜索姓名或新建患者</span> : null}
                 </div>
               ) : filteredToday.map((entry) => {
                 // 单人治疗室在「全部」里仍直接显示行内完成：所有项都算自己的。
@@ -727,8 +802,8 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                       <span className="today-name">{titleOf(entry)}</span>
                       {entry.visitCount > 1 ? <span className="today-visit">{`第${entry.visitCount}次`}</span> : null}
                     </span>
-                    <span className="today-count">
-                      {inline ? `${entry.mineDone}/${entry.mineTotal}` : `${entry.doneCount}/${entry.total}`}
+                    <span className={`today-count${entry.total && entry.total === entry.doneCount ? " is-done" : ""}`}>
+                      {!entry.total ? "点人体开单 ›" : inline ? `${entry.mineDone}/${entry.mineTotal}` : `${entry.doneCount}/${entry.total}`}
                     </span>
                     {entry.needsReview ? <span className="today-note today-review">{`${entry.needsReview} 项需主治处理${entry.firstProblemItemId ? " ›" : ""}`}</span> : null}
                     {entry.note ? <span className="today-note">{`⚠ ${entry.note}`}</span> : null}
@@ -759,18 +834,21 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
           )}
         </div>
       </div>
-      {!mineOnly ? (
-        <div className="dock">
-          <button
-            type="button"
-            className="primary"
-            aria-haspopup="dialog"
-            aria-expanded={arrangeOpen}
-            onClick={() => setArrangeOpen(true)}
-          >
-            安排
-          </button>
-        </div>
+      {addingStaff ? (
+        <AccessibleSheet title="添加实习生" backdropClassName="sheet-back" className="sheet team-sheet"
+          handleClassName="sheet-handle" onClose={() => { setAddingStaff(false); setError("") }}>
+          <form className="stack" onSubmit={addStaff}>
+            <p>添加到共用名单后，可直接派工。本机仍是{snap.me.name}。</p>
+            <label className="field">实习生或治疗师姓名
+              <input required maxLength={30} autoComplete="off" value={staffName} disabled={pending}
+                onChange={(event) => setStaffName(event.target.value)} placeholder="输入对方的名字" />
+            </label>
+            <p>对方用手机打开本站，选择自己的名字，即可在「我的任务」接单。</p>
+            {error ? <p className="error" role="alert">{error}</p> : null}
+            <button type="submit" className="primary" disabled={pending || !staffName.trim()}>{pending ? "添加中…" : "添加到名单"}</button>
+            <button type="button" className="today-gear" onClick={() => { setAddingStaff(false); setError("") }}>取消</button>
+          </form>
+        </AccessibleSheet>
       ) : null}
       {moreOpen ? (
         <AccessibleSheet

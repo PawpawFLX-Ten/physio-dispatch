@@ -1,20 +1,39 @@
 import { targetTitle } from "../shared/catalog.js"
 import { equipmentUnitName } from "../shared/equipment.js"
 import { assessmentOf } from "../shared/workflow.js"
+import { assessmentSpotOf, MAX_SPOTS, SPOT_RANGES } from "../shared/body-notes.js"
+import { parseTodayMark, TODAY_LIMITS, todayMarkKey } from "../shared/today-marks.js"
 import { assertExpectedVersion, bumpEntryVersion, fail } from "./helpers.js"
 
 export const workflowMethods = {
-  setAssessment({ deviceId, entryId, assessment, expectedVersion }) {
+  setAssessment({ deviceId, entryId, assessment, spot, expectedVersion }) {
     this.requireStaff(deviceId)
     if (this.authMode === "public-demo") fail(403, "公开演示不保存评估笔记")
     const entry = this.entryById(entryId)
     if (!Number.isInteger(expectedVersion)) fail(400, "请重新打开评估笔记")
     assertExpectedVersion(entry, expectedVersion)
-    if (![assessment?.findings, assessment?.pending].every((value) => typeof value === "string" && value.length <= 500)) {
+    const input = spot === undefined ? assessment : spot
+    if (![input?.findings, input?.pending].every((value) => typeof value === "string" && value.length <= 500)) {
       fail(400, "评估笔记每栏最多 500 字")
     }
-    const next = assessmentOf(assessment)
-    if (JSON.stringify(next) !== JSON.stringify(assessmentOf(entry.assessment))) {
+    const current = assessmentOf(entry.assessment)
+    let next
+    if (spot !== undefined) {
+      if (!parseTodayMark(spot) || (spot.pain != null && (!Number.isInteger(spot.pain) || spot.pain < 0 || spot.pain > 10)) ||
+        !Array.isArray(spot.limits) || spot.limits.some((label) => !TODAY_LIMITS.includes(label)) ||
+        (spot.range && !SPOT_RANGES.includes(spot.range))) fail(400, "请核对评估部位和标记")
+      const spots = [...(current?.spots || [])]
+      const at = spots.findIndex((row) => todayMarkKey(row.targetId, row.side) === todayMarkKey(spot.targetId, spot.side))
+      const saved = assessmentSpotOf(spot)
+      if (at >= 0) spots.splice(at, 1, ...(saved ? [saved] : []))
+      else if (saved) spots.push(saved)
+      if (spots.length > MAX_SPOTS) fail(400, `本次最多记录 ${MAX_SPOTS} 处`)
+      next = assessmentOf({ ...current, spots })
+    } else {
+      // 旧版文字编辑器也不能清掉按部位保存的评估。
+      next = assessmentOf({ ...assessment, spots: current?.spots })
+    }
+    if (JSON.stringify(next) !== JSON.stringify(current)) {
       if (next) entry.assessment = next
       else delete entry.assessment
       bumpEntryVersion(entry)

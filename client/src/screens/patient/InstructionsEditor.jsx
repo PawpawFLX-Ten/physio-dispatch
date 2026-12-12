@@ -1,5 +1,6 @@
 import { useRef, useState } from "react"
 import { instructionFields, sideReminder } from "@shared/workflow.js"
+import { LocationTool } from "../TeachingSheet.jsx"
 
 const teachingFields = [
   ["rationale", "为什么做", "这一步的目的", 500, 2],
@@ -11,7 +12,7 @@ const teachingFields = [
 
 // 操作说明草稿由父层按项目保管：误关项目卡不丢，重开继续。
 // 草稿同时保存「打开时的基线」：别人中途改了说明，重开也还能提示冲突，不会静默覆盖。
-export function InstructionsEditor({ item, pending, onSave, draft, onDraftChange }) {
+export function InstructionsEditor({ item, pending, onSave, draft, onDraftChange, expanded = false }) {
   const [values, setValues] = useState(() => ({ ...instructionFields(item), ...(draft?.values || {}) }))
   const [baseline, setBaseline] = useState(() => draft?.base || instructionFields(item))
   const [saved, setSaved] = useState(false)
@@ -30,22 +31,22 @@ export function InstructionsEditor({ item, pending, onSave, draft, onDraftChange
     setValues(next)
     onDraftChange?.({ values: next, base: baseline })
   }
-  async function submit(event) {
-    event.preventDefault()
-    if (pending || conflict) return
-    const submitted = values
+  async function save(submitted) {
+    if (pending || conflict) return false
+    const before = values
     const ok = await onSave({ ...submitted, expectedInstructions: baseline })
-    if (!ok) return
+    if (!ok) return false
     const base = instructionFields(submitted)
     setBaseline(base)
     // 保存期间又改了：保留新草稿（基线换成刚保存的版本），不清空。
-    if (valuesRef.current === submitted) {
+    if (valuesRef.current === before) {
       setSaved(true)
       setValues(base)
       onDraftChange?.(null)
     } else {
       onDraftChange?.({ values: valuesRef.current, base })
     }
+    return true
   }
 
   function loadLatest() {
@@ -57,15 +58,16 @@ export function InstructionsEditor({ item, pending, onSave, draft, onDraftChange
   }
 
   return (
-    <details className="patient-instructions-details patient-teaching" open={Boolean(item.problem) || resumeDraft}>
+    <details className="patient-instructions-details patient-teaching" open={Boolean(item.problem) || resumeDraft || expanded}>
       <summary>
         <span>带教 · 操作说明</span>
         {status ? <small className={item.problem || reminder || conflict ? "error" : ""}>{status}</small> : null}
       </summary>
-      <form className="instruction-editor" onSubmit={submit}>
+      <form className="instruction-editor" onSubmit={(event) => { event.preventDefault(); save(values) }}>
         {item.problem ? (
           <div className="error">
             <p>执行者反馈：{item.problem}</p>
+            {item.problemView ? <div className="location-controls"><LocationTool title="查看疑问位置" task={item} view={item.problemView} feedback /></div> : null}
             <button type="button" className="secondary" disabled={pending} onClick={() => onSave({ problem: "" })}>
               已处理，恢复执行
             </button>
@@ -78,6 +80,18 @@ export function InstructionsEditor({ item, pending, onSave, draft, onDraftChange
           </div>
         ) : null}
         <p className="muted">给执行者看，存为模板后可复用。</p>
+        <div className="location-controls">
+          <LocationTool
+            title={values.teachingView ? "调整人体标注" : "在人体上标位置"}
+            task={item} view={values.teachingView} pending={pending || conflict}
+            onSave={(teachingView) => save({ ...values, teachingView })}
+          />
+          {values.teachingView ? (
+            <button type="button" disabled={pending || conflict} onClick={() => changeValues({ ...values, teachingView: null })}>
+              移除标注
+            </button>
+          ) : null}
+        </div>
         {teachingFields.map(([key, label, placeholder, maxLength, rows]) => {
           const props = {
             value: values[key], placeholder, maxLength,

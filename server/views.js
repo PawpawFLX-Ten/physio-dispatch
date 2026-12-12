@@ -14,6 +14,7 @@ import { patientCodeOf, patientTagMap, patientTitle } from "../shared/patients.j
 import { findItemTodayMark, sanitizeTodayMarks, todayMarkLine } from "../shared/today-marks.js"
 import { entryVersion, fail, todayKey, workSignature } from "./helpers.js"
 import { assessmentOf, instructionFields } from "../shared/workflow.js"
+import { problemViewFields } from "../shared/body-notes.js"
 
 export const viewMethods = {
   view(deviceId, { todayOnly = false, tags = null } = {}) {
@@ -211,6 +212,7 @@ export const viewMethods = {
           stepNumber: index + 1,
           stepCount: entry.items.length,
           problem: item.problem || "",
+          ...problemViewFields(item),
           bedLabel: entry.bedLabel || "",
           supervisorName: this.state.staff.find((person) => person.id === entry.supervisorId)?.name || "主治",
           itemId: item.id,

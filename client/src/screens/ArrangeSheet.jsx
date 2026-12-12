@@ -11,7 +11,7 @@ import "./arrange.css"
 const titleOf = (patient) => patientTitle(patient.name, patient.tag)
 
 // 只在找人时搜索。档案已按最近来访排序，空查询拿够六位就停。
-function PatientSearch({ snap, query, setQuery, selectPatient, create }) {
+function PatientSearch({ snap, query, setQuery, selectPatient, create, openBody, pending }) {
   const trimmed = query.trim()
   const today = new Set(snap.today.map((entry) => entry.patientId))
   const patients = []
@@ -34,12 +34,13 @@ function PatientSearch({ snap, query, setQuery, selectPatient, create }) {
         aria-label="搜病人或输入新病人姓名"
         placeholder="姓名、编号或拼音首字母"
         autoFocus
+        disabled={pending}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
       <div className="today-command-patients">
         {patients.map((patient) => (
-          <button key={patient.id} type="button" className="row-btn today-command-patient" onClick={() => selectPatient(patient)}>
+          <button key={patient.id} type="button" className="row-btn today-command-patient" disabled={pending} onClick={() => selectPatient(patient)}>
             <span className="today-command-patient-main">
               <strong>{titleOf(patient)}</strong>
               <span className="today-command-patient-conditions">{patient.conditions.map((condition) => condition.name).join("、")}</span>
@@ -50,12 +51,21 @@ function PatientSearch({ snap, query, setQuery, selectPatient, create }) {
           </button>
         ))}
         {trimmed ? (
-          <button type="button" className="row-btn today-command-patient is-new" onClick={() => create(trimmed)}>
-            <span>
-              <strong>{`新建：${trimmed}`}</strong>
-              {namesakes ? <span className="today-command-patient-conditions">{`已有 ${namesakes} 位同名患者，请用编号区分`}</span> : null}
-            </span>
-          </button>
+          <div className="arrange-create">
+            <button type="button" className="row-btn today-command-patient is-new" disabled={pending} onClick={() => create(trimmed)}>
+              <span>
+                <strong>{`新建：${trimmed}`}</strong>
+                <span className="today-command-patient-conditions">
+                  {namesakes ? `已有 ${namesakes} 位同名患者，请用编号区分` : "填编号、病症或选模板"}
+                </span>
+              </span>
+            </button>
+            {!namesakes ? (
+              <button type="button" className="primary" disabled={pending} onClick={() => openBody(trimmed)}>
+                {pending ? "开单中…" : "直接点人体"}
+              </button>
+            ) : null}
+          </div>
         ) : null}
         {!patients.length && !trimmed ? <p className="muted">输入姓名即可新建。</p> : null}
       </div>
@@ -291,17 +301,17 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
     })
   }
 
-  function createPatient(template) {
+  function createPatient(template, name = newName) {
     const code = patientCode.trim() || undefined
-    const clash = patientIdentityClash(snap.patients, { name: newName, code })
+    const clash = patientIdentityClash(snap.patients, { name, code })
     if (clash) {
-      setError(patientIdentityMessage(clash, newName, code))
+      setError(patientIdentityMessage(clash, name, code))
       return
     }
     run(async () => {
       const result = template
-        ? await api.createPatientFromTemplate(newName, template.id, side || undefined, code, template.itemCount ? assigneeId : undefined)
-        : await api.createPatient(newName, conditionName.trim(), code)
+        ? await api.createPatientFromTemplate(name, template.id, side || undefined, code, template.itemCount ? assigneeId : undefined)
+        : await api.createPatient(name, conditionName.trim(), code)
       const title = patientTitle(result.entry.patientName, result.entry.patientTag)
       done(result, template ? `已从「${template.name}」为${title}开单` : `已建档${title}`, !template)
     })
@@ -345,7 +355,8 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
         </div>
         {error ? <p className="error" role="alert">{error}</p> : null}
         {!selected && !newName ? (
-          <PatientSearch snap={snap} query={query} setQuery={setQuery} selectPatient={switchPatient} create={setNewName} />
+          <PatientSearch snap={snap} query={query} setQuery={setQuery} selectPatient={switchPatient} create={setNewName}
+            pending={pending} openBody={(name) => createPatient(null, name)} />
         ) : null}
 
         {newName ? (

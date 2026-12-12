@@ -1,7 +1,11 @@
+import { assessmentSpotsOf, bodyViewOf } from "./body-notes.js"
+
 // 操作说明是主治录入的内容；不由程序推断临床操作或参数。
 export function instructionFields(item = {}) {
   const text = (key, max = 1000) => typeof item[key] === "string" ? item[key].trim().slice(0, max) : ""
+  const teachingView = bodyViewOf(item.teachingView, item)
   return {
+    ...(teachingView ? { teachingView } : {}),
     position: text("position", 120),
     instructions: text("instructions"),
     rationale: text("rationale", 500),
@@ -33,6 +37,8 @@ export function assessmentOf(value, authMode) {
   const field = (key) => typeof value?.[key] === "string" ? value[key].trim().slice(0, 500) : ""
   const findings = field("findings")
   const pending = field("pending")
+  const spots = assessmentSpotsOf(value?.spots)
+  if (spots.length) return { findings, pending, spots }
   return findings || pending ? { findings, pending } : null
 }
 
@@ -49,15 +55,24 @@ export function remapPlanSide(plan, side) {
       const relative = (value, chosen) => original && value && value !== original
         ? chosen === "left" ? "right" : "left"
         : chosen
-      return (lateral(item.targetId) ? sides : [null]).map((chosen, index) => ({
-        ...structuredClone(item),
-        ...(index > 0 && item.id ? { id: `${item.id}:side:${chosen}`, sourceItemId: null } : {}),
-        side: chosen ? relative(item.side, chosen) : null,
-        linkedTargets: (item.linkedTargets || []).map((link) => ({
-          ...link,
-          side: lateral(link.targetId) ? relative(link.side, chosen || sides[0]) : null,
-        })),
-      }))
+      return (lateral(item.targetId) ? sides : [null]).map((chosen, index) => {
+        const mappedSide = chosen ? relative(item.side, chosen) : null
+        const copy = structuredClone(item)
+        // 肌肉左右不是镜像网格。换侧后回退到自动定位，不能沿用另一侧的手绘箭头。
+        if (mappedSide !== (item.side || null)) {
+          delete copy.teachingView
+          delete copy.problemView
+        }
+        return {
+          ...copy,
+          ...(index > 0 && item.id ? { id: `${item.id}:side:${chosen}`, sourceItemId: null } : {}),
+          side: mappedSide,
+          linkedTargets: (item.linkedTargets || []).map((link) => ({
+            ...link,
+            side: lateral(link.targetId) ? relative(link.side, chosen || sides[0]) : null,
+          })),
+        }
+      })
     }),
   }
 }

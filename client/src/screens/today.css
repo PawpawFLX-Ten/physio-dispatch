@@ -1060,7 +1060,7 @@
 .execution-model-linked::before { background: #2e5fa3; }
 .execution-model-status,
 .execution-teaching .body-stage {
-  height: clamp(280px, 57vh, 530px);
+  height: clamp(244px, 48dvh, 490px);
   border-radius: 16px;
   background: var(--press);
 }
@@ -1068,7 +1068,24 @@
 .execution-teaching .body-stage-view { inset: 20px 0 60px; }
 .execution-teaching .body-stage-credit { color: var(--muted); white-space: normal; }
 .execution-teaching .body-stage-actions { left: 8px; max-width: none; flex-wrap: nowrap; }
-.execution-teaching .body-stage-actions button { flex: 1; padding: 4px; font-size: 16px; }
+.execution-teaching .body-stage-actions button { flex: 1; min-width: 0; padding: 4px; font-size: 15px; }
+.location-caption, .location-controls { display: flex; align-items: center; gap: 8px; }
+.location-caption { flex-wrap: wrap; justify-content: space-between; }
+.location-caption span, .location-hint { color: var(--muted); font-size: 15px; }
+.location-controls button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  background: var(--accent-bg);
+  border: 0;
+  border-radius: 12px;
+  color: var(--ink);
+}
+.location-controls .primary { background: var(--accent); color: white; }
+.location-controls .secondary { flex: none; width: auto; }
+.sheet-back:has(.execution-teaching) { z-index: 70; }
 [data-theme="dark"] .execution-step,
 [data-theme="dark"] .execution-tools button,
 [data-theme="dark"] .execution-started,

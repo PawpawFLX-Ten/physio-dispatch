@@ -186,6 +186,127 @@ test("多人编辑说明按字段快照防止过期文本覆盖，即使界面�
   assert.equal(store.entryById(entryId).items[0].instructions, "另一位主治刚写的")
 })
 
+test("人体多选：新旧混合一次提交、顺序不乱、撤销还原，冲突及中途失败不落半单", (t) => {
+  const { store, entryId, file, aide } = fixture(t)
+  const deviceId = "doc"
+  const before = structuredClone(store.entryById(entryId))
+  const [first, second] = before.items
+  const targets = [{ targetId: "soleus", side: "right" }, { itemId: first.id }, { targetId: "gastroc", side: "left" }]
+  const input = { deviceId, entryId, targets, expectedVersion: before.version, technique: "stretch", direction: "inward", minutes: 7, assigneeId: aide.id }
+  const disk = fs.readFileSync(file, "utf8")
+  for (const invalid of [
+    { targets: [...targets, { itemId: "missing" }] }, { targets: [...targets, targets[0]] },
+    { targets: [...targets, { targetId: "knee", side: "left" }] }, { targets: [...targets, targets[1]] },
+    { expectedVersion: before.version - 1 }, { minutes: -1 }, { technique: "equipment" }, { assigneeId: "已离开" },
+  ]) {
+    assert.throws(() => store.applyBodyBatch({ ...input, ...invalid }))
+    assert.deepEqual(store.entryById(entryId), before)
+  }
+  assert.equal(fs.readFileSync(file, "utf8"), disk)
+  const { entry, undoToken } = store.applyBodyBatch(input)
+  assert.equal(entry.version, before.version + 1)
+  assert.deepEqual(entry.items.map((item) => item.targetId), ["quad", "hamstring", "soleus", "gastroc"])
+  assert.deepEqual(store.entryById(entryId).items[1], second)
+  assert.equal(entry.items[0].id, first.id)
+  const tasks = store.view("aide").myTasks
+  assert.deepEqual(tasks.map((task) => task.targetTitle), ["左股四头肌", "右比目鱼肌", "左腓肠肌"])
+  assert.ok(tasks.every((task) => task.technique === "stretch" && task.direction === "inward" && task.dose.minutes === 7))
+  assert.throws(() => store.applyBodyBatch(input), { status: 409 })
+  store.undoLastAction({ deviceId, token: undoToken })
+  assert.deepEqual(store.entryById(entryId).items, before.items)
+  const after = store.patchItem({ deviceId, entryId, itemId: second.id, patch: { problem: "复核" } })
+  assert.throws(() => store.applyBodyBatch({ ...input, expectedVersion: after.entry.version, targets: [...targets, { itemId: second.id }] }), /暂停/)
+  assert.equal(store.entryById(entryId).items[0].dose.minutes, first.dose.minutes)
+})
+
+test("设备后切回手动不会继承机台或组次；人体多选跳过设备、已完成项目", (t) => {
+  const { store, entryId, aide } = fixture(t)
+  const input = { deviceId: "doc", entryId }
+  const { entry } = store.addItem({ ...input, targetId: "knee", side: "left", equipmentTypeId: "ultrasound", assigneeId: aide.id })
+  const device = entry.items.at(-1)
+  const manual = store.addItem({ ...input, targetId: "gastroc", side: "right" }).entry.items.at(-1)
+  assert.equal(manual.technique, "massage")
+  assert.deepEqual(manual.dose, { minutes: 8 })
+  assert.equal(manual.assigneeId, aide.id)
+  assert.equal(manual.equipmentTypeId, null)
+  const completed = entry.items[0].id
+  const { entry: updated } = store.patchItem({ ...input, itemId: completed, patch: { done: true } })
+  const draft = { ...input, expectedVersion: updated.version, minutes: 7 }
+  for (const itemId of [completed, device.id]) {
+    assert.throws(() => store.applyBodyBatch({ ...draft, targets: [{ itemId: manual.id }, { itemId }] }), { status: 409 })
+  }
+  const { entry: saved } = store.applyBodyBatch({ ...draft, targets: [{ targetId: "soleus", side: "left" }] })
+  assert.deepEqual(saved.items.at(-2), manual)
+  assert.equal(saved.items.at(-1).assigneeId, store.view("doc").me.id)
+  assert.equal(saved.items.at(-1).dose.minutes, 7)
+})
+
+test("带教视角和疑问标记分开保存，换侧不复用坐标，模板不带执行反馈", (t) => {
+  const { store, entryId, file, aide } = fixture(t)
+  const deviceId = "doc"
+  const itemId = store.entryById(entryId).items[0].id
+  const point = { x: 0.12, y: 0.7, z: 0.09 }
+  const teachingView = { targetId: "quad", side: "left", yaw: 0.4, distance: 0.85, point, end: { ...point, y: 0.64 } }
+  const problemView = { ...teachingView, point: { ...point, x: 0.08 } }
+  delete problemView.end
+  const input = { deviceId, entryId, itemId }
+  for (const invalid of [{ yaw: NaN }, { side: "right" }, { targetId: "hamstring" }, { point: { x: 99 } }]) {
+    assert.throws(() => store.patchItem({ ...input, patch: { teachingView: { ...teachingView, ...invalid } } }), { status: 400 })
+  }
+  store.patchItem({ ...input, patch: { teachingView, assigneeId: aide.id } })
+  assert.deepEqual(store.view("aide").myTasks[0].teachingView, teachingView)
+  assert.throws(() => store.patchItem({ ...input, patch: { expectedInstructions: {}, teachingView: null } }), /说明已被别人更新/)
+  store.patchItem({ ...input, deviceId: "aide", patch: { problem: "请复核位置", problemView } })
+  const templateId = store.saveTemplateFromEntry({ deviceId, entryId, name: "定位" }).templates[0].id
+  const reloaded = new ClinicStore(file)
+  reloaded.load()
+  const task = reloaded.view("aide").myTasks[0]
+  assert.deepEqual(task.problemView, problemView)
+  assert.deepEqual(task.teachingView, teachingView)
+  assert.equal(task.canExecute, false)
+  const same = reloaded.createPatientFromTemplate({ deviceId, name: "同侧", templateId }).entry.items[0]
+  assert.deepEqual(same.teachingView, teachingView)
+  assert.equal(same.problemView, undefined)
+  const other = reloaded.createPatientFromTemplate({ deviceId, name: "换侧", templateId, side: "right" }).entry.items[0]
+  assert.equal(other.teachingView, undefined)
+  const resumed = reloaded.patchItem({ ...input, patch: { problem: "" } }).entry.items[0]
+  assert.equal(resumed.problemView, undefined)
+  assert.deepEqual(resumed.teachingView, teachingView)
+  assert.equal(reloaded.patchItem({ ...input, patch: { side: "right" } }).entry.items[0].teachingView, undefined)
+})
+
+test("分部位评估独立于主诉和任务：多处、同侧修改、清除一处，旧版笔记不覆盖位置", (t) => {
+  const { store, entryId, file, patientId } = fixture(t)
+  const initial = structuredClone(store.entryById(entryId))
+  const deviceId = "doc"
+  const input = { deviceId, entryId }
+  const version = () => store.entryById(entryId).version
+  const spot = { targetId: "shoulder", side: "right", pain: 0, range: "局部", limits: ["僵"], findings: "右肩记录", pending: "肩部待复核" }
+  const left = { ...spot, side: "left", pain: 6, findings: "左肩记录" }
+  const record = (value) => store.setAssessment({ ...input, expectedVersion: version(), spot: value }).entry
+  record(spot)
+  assert.throws(() => store.setAssessment({ ...input, expectedVersion: initial.version, spot: left }), { status: 409 })
+  assert.throws(() => record({ ...left, side: null }), { status: 400 })
+  assert.deepEqual(record(left).assessment.spots, [spot, left])
+  const note = { findings: "整单笔记", pending: "" }
+  assert.deepEqual(store.setAssessment({ ...input, expectedVersion: version(), assessment: note }).entry.assessment.spots, [spot, left])
+  const cleared = record({ ...left, pain: null, range: "", limits: [], findings: "", pending: "" })
+  assert.deepEqual(cleared.assessment, { ...note, spots: [spot] })
+  assert.equal(cleared.chiefSiteId, initial.chiefSiteId)
+  assert.deepEqual(store.entryById(entryId).items, initial.items)
+  assert.doesNotMatch(JSON.stringify(store.view("aide")), /肩部待复核/)
+  const reloaded = new ClinicStore(file)
+  reloaded.load()
+  reloaded.state.days["2020-01-01"] = reloaded.state.days[todayKey()]
+  delete reloaded.state.days[todayKey()]
+  const visit = reloaded.repeatLastDay({ deviceId, patientId }).entry
+  assert.equal(visit.assessment, undefined)
+  assert.deepEqual(visit.history.find((row) => !row.isToday).assessment.spots, [spot])
+  reloaded.authMode = "public-demo"
+  assert.throws(() => reloaded.setAssessment({ deviceId, entryId: visit.id, expectedVersion: visit.version, spot }), { status: 403 })
+  assert.doesNotMatch(JSON.stringify(reloaded.entryView(deviceId, visit.id)), /肩部待复核/)
+})
+
 test("模板建档直接派给实习生，带教目的、步骤和异侧原句一起到达执行卡", (t) => {
   const { store, entryId, aide, file } = fixture(t)
   const itemId = store.entryById(entryId).items[0].id

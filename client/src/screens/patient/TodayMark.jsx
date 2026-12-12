@@ -14,6 +14,36 @@ export function TodayMarkEditor({ mark, target, pending, onSave }) {
     ? { ...identity, pain: mark.pain, limits: [...(mark.limits || [])], note: mark.note || "" }
     : null))
 
+  return (
+    <div className="today-mark" data-today-mark="">
+      <PainAndLimits pain={pain} setPain={setPain} limits={limits} setLimits={setLimits} pending={pending} />
+      <label className="field">
+        一句话
+        <input
+          value={note}
+          maxLength={TODAY_NOTE_MAX}
+          enterKeyHint="done"
+          autoComplete="off"
+          disabled={pending}
+          onChange={(event) => setNote(event.target.value.replace(/[\s\u3000]+/g, "").slice(0, TODAY_NOTE_MAX))}
+        />
+      </label>
+      <button
+        type="button"
+        className="primary"
+        disabled={pending}
+        onClick={async () => {
+          const ok = await onSave({ pain, limits, note, expectedMark: baseline })
+          if (ok) setBaseline(identity ? { ...identity, pain, limits: [...limits], note } : null)
+        }}
+      >
+        保存
+      </button>
+    </div>
+  )
+}
+
+export function PainAndLimits({ pain, setPain, limits, setLimits, pending, title = "今天" }) {
   function toggle(label) {
     setLimits((current) => (
       current.includes(label) ? current.filter((item) => item !== label) : [...current, label]
@@ -21,9 +51,9 @@ export function TodayMarkEditor({ mark, target, pending, onSave }) {
   }
 
   return (
-    <div className="today-mark" data-today-mark="">
+    <>
       <div className="today-mark-head">
-        <p className="today-mark-label">今天</p>
+        <p className="today-mark-label">{title}</p>
         {/* 数字直接点选：疼 5 就点 5，不用连按五次加号。再点当前数字可清掉。 */}
         <button
           type="button"
@@ -70,29 +100,6 @@ export function TodayMarkEditor({ mark, target, pending, onSave }) {
           )
         })}
       </div>
-      <label className="field">
-        一句话
-        <input
-          value={note}
-          maxLength={TODAY_NOTE_MAX}
-          enterKeyHint="done"
-          autoComplete="off"
-          disabled={pending}
-          onChange={(event) => setNote(event.target.value.replace(/[\s\u3000]+/g, "").slice(0, TODAY_NOTE_MAX))}
-        />
-      </label>
-      <button
-        type="button"
-        className="primary"
-        disabled={pending}
-        onClick={async () => {
-          const ok = await onSave({ pain, limits, note, expectedMark: baseline })
-          // 保存成功才更新基线：之后别人再改，下一次保存仍能被冲突校验发现。
-          if (ok) setBaseline(identity ? { ...identity, pain, limits: [...limits], note } : null)
-        }}
-      >
-        保存
-      </button>
-    </div>
+    </>
   )
 }
