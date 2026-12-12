@@ -13,9 +13,10 @@ import { mergedPairings } from "../shared/pairings.js"
 import { patientCodeOf, patientTagMap, patientTitle } from "../shared/patients.js"
 import { findItemTodayMark, sanitizeTodayMarks, todayMarkLine } from "../shared/today-marks.js"
 import { entryVersion, fail, todayKey, workSignature } from "./helpers.js"
+import { assessmentOf, instructionFields } from "../shared/workflow.js"
 
 export const viewMethods = {
-  view(deviceId) {
+  view(deviceId, { todayOnly = false, tags = null } = {}) {
     const stage = this.stage(deviceId)
     const meId = this.device(deviceId)
     const base = {
@@ -28,28 +29,32 @@ export const viewMethods = {
       instanceId: typeof this.instanceId === "string" ? this.instanceId : "",
     }
     if (base.stage !== "ready") return base
-    const equipmentCatalog = equipmentCatalogSnapshot()
-    return {
+    tags ??= this.patientTags()
+    const board = {
       ...base,
       // 单人治疗室的界面差异（收起派工、行内完成口径）以服务端这份为准，别三处各算各的。
       solo: this.state.staff.length === 1,
-      today: this.todayList(meId),
-      myTasks: this.myTasks(meId),
-      todayByStaff: this.todayByStaff(),
-      todayByEquipment: this.todayByEquipment(),
-      ...equipmentCatalog,
-      patients: this.patientList(),
-      templates: this.templateList(),
-      lastExportAt: typeof this.state.lastExportAt === "string" ? this.state.lastExportAt : null,
+      today: this.todayList(meId, tags),
+      myTasks: this.myTasks(meId, tags),
+      todayByStaff: this.todayByStaff(tags),
+      todayByEquipment: this.todayByEquipment(tags),
       // 局域网版：最近一份自动备份的时间；云端没有本地备份目录，返回 null（备份面板单独列）。
       backup: typeof this.backupHealth === "function" ? this.backupHealth() : null,
+    }
+    if (todayOnly) return { ...board, todayOnly: true }
+    return {
+      ...board,
+      ...equipmentCatalogSnapshot(),
+      patients: this.patientList(tags),
+      templates: this.templateList(),
+      lastExportAt: typeof this.state.lastExportAt === "string" ? this.state.lastExportAt : null,
       // 常见搭配：设置里改过的覆盖默认，加项面板照这张表出芯片。
       pairings: mergedPairings(this.state.pairings),
     }
   },
 
   // 同名患者靠标识区分：这次视图里每位患者的展示标识（编号；重名且没编号时退回档案尾号）。
-  // 每个列表方法各建一次，免得每张任务卡都把全档案翻一遍。
+  // 一份视图的各个列表共用同一张表，避免重复扫描全档案。
   patientTags() {
     return patientTagMap(this.state.patients)
   },
@@ -71,20 +76,23 @@ export const viewMethods = {
     }))
   },
 
-  patientList() {
+  patientList(tags = this.patientTags()) {
     const lastDays = this.patientLastDays()
     const prevDays = this.patientLastDays(true)
-    const tags = this.patientTags()
     return [...this.state.patients]
       .map((patient) => {
         let lastSummary = ""
         let hasUnfinishedPrev = false
+        let prevSequential = false
+        let prevReview = 0
         const prevDay = prevDays.get(patient.id)
         if (prevDay) {
           const entry = this.state.days[prevDay].entries.find((row) => row.patientId === patient.id)
           if (entry) {
             lastSummary = entry.items.map((item) => targetTitle(item.targetId, item.side || null)).join("、")
             hasUnfinishedPrev = entry.items.some((item) => !item.done)
+            prevSequential = Boolean(entry.sequential)
+            prevReview = entry.items.filter((item) => !item.done && item.problem).length
           }
         }
         return {
@@ -104,6 +112,8 @@ export const viewMethods = {
           prevDay: prevDay || null,
           lastSummary,
           hasUnfinishedPrev,
+          ...(prevSequential ? { prevSequential } : {}),
+          ...(prevReview ? { prevReview } : {}),
           note: patient.note || "",
         }
       })
@@ -122,8 +132,10 @@ export const viewMethods = {
     for (const { day, entryId } of this.byPatient.get(patientId) || []) {
       const entry = this.state.days[day]?.entries?.find((row) => row.id === entryId)
       if (!entry) continue
+      const assessment = assessmentOf(entry.assessment, this.authMode)
       rows.push({
         day,
+        ...(assessment ? { assessment } : {}),
         isToday: day === today,
         names: entry.items.map((item) => targetTitle(item.targetId, item.side || null)).join("、"),
         doneCount: entry.items.filter((item) => item.done).length,
@@ -166,9 +178,8 @@ export const viewMethods = {
     return this.state.days[key]
   },
 
-  todayList(meId) {
+  todayList(meId, tags = this.patientTags()) {
     // 跳过「条目还在、病人没了」的孤儿，避免整间屋子 view() 打不开。
-    const tags = this.patientTags()
     return this.todayRecord()
       .entries.map((entry) => this.entrySummary(entry, meId, tags))
       .filter(Boolean)
@@ -176,16 +187,15 @@ export const viewMethods = {
 
   // 我的任务：跨病人把今天所有属于当前员工的项按真实工作顺序摊平。
   // done 项也保留，由前端决定“待办/已完”如何排序；单人房不依赖派工字段。
-  myTasks(meId) {
+  myTasks(meId, tags = this.patientTags()) {
     if (!meId) return []
     const solo = this.state.staff.length === 1
-    const tags = this.patientTags()
     const tasks = []
     let order = 0
     for (const entry of this.todayRecord().entries || []) {
       const patient = this.state.patients.find((item) => item.id === entry.patientId)
       const marks = sanitizeTodayMarks(entry.todayMarks, this.authMode)
-      for (const item of entry.items || []) {
+      for (const [index, item] of (entry.items || []).entries()) {
         order += 1
         if (!patient) continue
         if (!solo && item.assigneeId !== meId) continue
@@ -197,10 +207,9 @@ export const viewMethods = {
           ...this.executionState(entry, item),
           // 完成撞单自动重试前用这个比内容：别人改过剂量/手法就不再盲目替用户完成。
           workSig: workSignature(item),
-          position: item.position || "",
-          instructions: item.instructions || "",
-          caution: item.caution || "",
-          demoUrl: item.demoUrl || "",
+          ...instructionFields(item),
+          stepNumber: index + 1,
+          stepCount: entry.items.length,
           problem: item.problem || "",
           bedLabel: entry.bedLabel || "",
           supervisorName: this.state.staff.find((person) => person.id === entry.supervisorId)?.name || "主治",
@@ -304,9 +313,8 @@ export const viewMethods = {
   },
 
   // 主治一眼看谁手里多少活：按人分桶，未派的单独一桶。
-  todayByStaff() {
+  todayByStaff(tags = this.patientTags()) {
     const groups = new Map()
-    const tags = this.patientTags()
     const bucketOf = (assigneeId) => {
       const person = assigneeId ? this.state.staff.find((row) => row.id === assigneeId) : null
       const key = person?.id || "none"
@@ -358,7 +366,7 @@ export const viewMethods = {
 
   // 今日设备视图：按“设备类型 + 具体机台”分桶，但组内保留全局工作顺序。
   // 旧 technique:"equipment" 但没有类型的数据归到 type=null 的“器械”桶，照样可读。
-  todayByEquipment() {
+  todayByEquipment(tags = this.patientTags()) {
     // 先为所有设备类型/机台建桶：完全空闲的设备也要在“按设备”里可见。
     const groups = new Map()
     for (const type of EQUIPMENT_TYPES) {
@@ -384,7 +392,6 @@ export const viewMethods = {
     }
 
     let order = 0
-    const tags = this.patientTags()
     for (const entry of this.todayRecord().entries || []) {
       const patient = this.state.patients.find((item) => item.id === entry.patientId)
       if (!patient) continue
@@ -532,9 +539,11 @@ export const viewMethods = {
     const entry = this.entryById(entryId)
     const patient = this.patient(entry.patientId)
     const lastAssignee = this.state.staff.find((person) => person.id === patient.lastAssigneeId) || null
+    const assessment = assessmentOf(entry.assessment, this.authMode)
     const tags = this.patientTags()
+    const diverged = this.diverged(entry)
     return {
-      ...this.view(deviceId),
+      ...this.view(deviceId, { tags }),
       entry: {
         id: entry.id,
         patientId: patient.id,
@@ -558,9 +567,10 @@ export const viewMethods = {
         chiefSide: entry.chiefSide || null,
         focusConditionId: entry.focusConditionId,
         history: this.visitHistory(patient.id),
-        diverged: this.diverged(entry),
+        ...(assessment ? { assessment } : {}),
+        diverged,
         // 离开时问不问「记回病症」：改过、且这轮还没答过才问。
-        leaveAsk: this.diverged(entry) && !entry.divergedAcked,
+        leaveAsk: diverged && !entry.divergedAcked,
         version: entryVersion(entry),
         todayMarks: sanitizeTodayMarks(entry.todayMarks, this.authMode),
         items: entry.items.map((item) => ({ ...this.presentItem(item), ...this.executionState(entry, item), workSig: workSignature(item) })),

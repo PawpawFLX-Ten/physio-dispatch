@@ -28,6 +28,7 @@ import { EquipmentPicker } from "./patient/EquipmentPicker.jsx"
 import { EntryPairings, ListPicker } from "./patient/ListPicker.jsx"
 import { DoseControl, PlanList } from "./patient/PlanList.jsx"
 import { TodayMarkEditor } from "./patient/TodayMark.jsx"
+import { AssessmentEditor, AssessmentText } from "./patient/AssessmentEditor.jsx"
 import { InstructionsEditor, WorkflowControls } from "./patient/InstructionsEditor.jsx"
 import { Notice, Sheet } from "./patient/ui.jsx"
 import {
@@ -87,6 +88,8 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   const [listQuickText, setListQuickText] = useState("")
   const [noteOpen, setNoteOpen] = useState(false)
   const [noteText, setNoteText] = useState("")
+  const [assessmentOpen, setAssessmentOpen] = useState(false)
+  const assessmentDraftRef = useRef(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameText, setRenameText] = useState("")
@@ -158,6 +161,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       applyTmplOpen ||
       listOpen ||
       noteOpen ||
+      assessmentOpen ||
       historyOpen ||
       renameOpen ||
       manageOpen ||
@@ -237,6 +241,8 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     setListQuickText("")
     instructionDraftsRef.current = new Map()
     equipmentDraftsRef.current = new Map()
+    assessmentDraftRef.current = null
+    setAssessmentOpen(false)
     setUndo(null)
     setMoreOpen(false)
     setCopyMode("archive")
@@ -280,37 +286,13 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     }
   }, [entryId, initial, applyResult, focusItemId])
 
-  // 别的手机改了这张单：拉一次最新的。自己改动排队中则先记过期，队空后再补拉。
-  useEffect(() => {
-    if (!pulse) return
-    if (queueDepthRef.current > 0 || pendingRef.current) {
-      staleRef.current = true
-      return
-    }
-    if (!mountedRef.current) return
-    api
-      .entry(entryId)
-      .then(applyResult)
-      .catch((err) => {
-        if (!mountedRef.current) return
-        if (isPastMidnightError(err)) {
-          setPastMidnight(true)
-          setNotice(pastMidnightNotice)
-          return
-        }
-        // 同步失败不能装作没看见：页面可能停在旧清单上，安排一个真正的重试计时器。
-        setNotice({ text: `同步失败：${err instanceof Error ? err.message : "网络不通"}，稍后自动重试`, tone: "error" })
-        scheduleSyncRetry()
-      })
-  }, [pulse])
-
   // 病人页自己的同步重试：断网时每 5 秒对账一次，恢复后提示自然消失。
-  function scheduleSyncRetry() {
+  const scheduleSyncRetry = useCallback(function retry() {
     clearTimeout(syncRetryRef.current)
     syncRetryRef.current = setTimeout(() => {
       if (!mountedRef.current) return
       if (pendingRef.current || queueDepthRef.current > 0) {
-        scheduleSyncRetry()
+        retry()
         return
       }
       api
@@ -327,10 +309,36 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
             setNotice(pastMidnightNotice)
             return
           }
-          scheduleSyncRetry()
+          retry()
         })
     }, 5000)
-  }
+  }, [applyResult, entryId])
+
+  // 初次打开会主动取单，别为此前的推送重复拉同一张单。
+  // 带着现成快照进来的，仍须补上分包加载期间的推送。
+  const handledPulse = useRef(initial?.entry ? 0 : pulse)
+  useEffect(() => {
+    if (!pulse || pulse === handledPulse.current) return
+    handledPulse.current = pulse
+    if (queueDepthRef.current > 0 || pendingRef.current) {
+      staleRef.current = true
+      return
+    }
+    if (!mountedRef.current) return
+    api
+      .entry(entryId)
+      .then(applyResult)
+      .catch((err) => {
+        if (!mountedRef.current) return
+        if (isPastMidnightError(err)) {
+          setPastMidnight(true)
+          setNotice(pastMidnightNotice)
+          return
+        }
+        setNotice({ text: `同步失败：${err instanceof Error ? err.message : "网络不通"}，稍后自动重试`, tone: "error" })
+        scheduleSyncRetry()
+      })
+  }, [pulse, entryId, applyResult, scheduleSyncRetry])
 
   // 撤销条停 10 秒，过了就沉下去：滑错手后有足够时间反应，又不会一直挂着。
   useEffect(() => {
@@ -459,14 +467,10 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       pendingRef.current = true
       setPending(true)
       try {
-        const latest = await api.entry(entryId)
-        if (!mountedRef.current) return
-        applyResult(latest)
-        // leave 的返回值就是最新视图：直接带回今日单，省一次重拉。
         const left = await api.leave(entryId, false)
         if (!mountedRef.current) return
-        onBack(left, latest.entry?.leaveAsk
-          ? { remember: { entryId, patientName: patientTitle(latest.entry.patientName, latest.entry.patientTag) || entry?.patientName || "" } }
+        onBack(left, (left.entry?.offerRemember ?? entry?.leaveAsk)
+          ? { remember: { entryId, patientName: patientTitle(left.entry.patientName, left.entry.patientTag) } }
           : undefined)
       } catch (err) {
         if (!mountedRef.current) return
@@ -579,6 +583,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     setApplyTmplOpen(false)
     setListOpen(false)
     setNoteOpen(false)
+    setAssessmentOpen(false)
     setHistoryOpen(false)
     setRenameOpen(false)
     setManageOpen(false)
@@ -841,6 +846,16 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     if (ok) setNoteOpen(false)
   }
 
+  async function saveAssessment(values, expectedVersion) {
+    const ok = await mutate(() => api.setAssessment(entryId, values, expectedVersion), {
+      success: values.findings.trim() || values.pending.trim() ? "评估笔记已保存" : "评估笔记已清空",
+    })
+    if (ok) {
+      assessmentDraftRef.current = null
+      setAssessmentOpen(false)
+    }
+  }
+
   async function submitRename(event) {
     event.preventDefault()
     const trimmed = renameText.trim()
@@ -983,7 +998,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
             把这张单没做完的接到今天
           </button>
         ) : null}
-        {notice.text && pastMidnight ? <p className="patient-notice is-error">{notice.text}</p> : null}
+        {notice.text && pastMidnight && notice.text !== pastMidnightNotice.text ? <p className="patient-notice is-error">{notice.text}</p> : null}
       </main>
     )
   }
@@ -1007,6 +1022,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     applyTmplOpen ||
     listOpen ||
     noteOpen ||
+    assessmentOpen ||
     historyOpen ||
     renameOpen ||
     manageOpen ||
@@ -1281,6 +1297,22 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         <Sheet title="更多" onClose={() => setMoreOpen(false)}>
           <Notice notice={notice} />
           <WorkflowControls key={entry.id} entry={entry} pending={pending} onSave={(input) => mutate(() => api.configureWorkflow(entryId, { ...input, expectedVersion: entryVersionRef.current }), { success: "执行安排已保存" })} />
+          {!publicDemo ? (
+            <button
+              type="button"
+              className="secondary"
+              aria-label="评估笔记"
+              disabled={pending}
+              onClick={() => {
+                setNotice(blankNotice)
+                setMoreOpen(false)
+                setAssessmentOpen(true)
+              }}
+            >
+              评估笔记
+              {assessmentDraftRef.current ? <small> · 草稿</small> : null}
+            </button>
+          ) : null}
           {entry.items?.length > 0 ? (
             <button
               type="button"
@@ -1605,7 +1637,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       {applyTmplOpen ? (
         <Sheet title="套用模板" onClose={() => setApplyTmplOpen(false)}>
           <Notice notice={notice} />
-          <p className="muted">套用只添加步骤；整单替换并预览请用首页「吩咐」。</p>
+          <p className="muted">这里只添加步骤。整单替换请用「全部患者 → 安排」。</p>
           <label className="field">整套侧别<select value={templateSide} onChange={(event) => setTemplateSide(event.target.value)}><option value="">沿用模板侧别</option><option value="left">左侧</option><option value="right">右侧</option><option value="both">双侧</option></select></label>
           <label className="field">怎么使用<select value={templateMode} onChange={(event) => setTemplateMode(event.target.value)}><option value="today">只加入今天，不新增病症</option><option value="condition">同时新增一条病症</option></select></label>
           <div className="patient-stack">
@@ -1643,7 +1675,16 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       {activeItem ? (
         <Sheet title={targetTitle(activeItem.targetId, activeItem.side)} onClose={() => setActiveItemId(null)}>
           <Notice notice={notice} />
-          {/* 项目卡顺序：先手法/方向/侧别/剂量/派工（每次都会用的），设备信息和操作说明放后面。 */}
+          <InstructionsEditor
+            key={activeItem.id}
+            item={activeItem}
+            pending={pending}
+            draft={instructionDraftsRef.current.get(activeItem.id)}
+            onDraftChange={(values) => keepInstructionDraft(activeItem, values)}
+            onSave={(patch) => mutate(() => withVersion((v) => api.patchItem(entryId, activeItem.id, patch, v)), {
+              success: patch.problem === "" ? "已恢复执行" : "操作说明已保存",
+            })}
+          />
           <p className="patient-label">手法</p>
           <div className="patient-techniques">
             {TECHNIQUES.map((technique) => (
@@ -1785,7 +1826,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
           </div>
             </>
           ) : (
-            <p className="patient-equipment-dose-note">设备参数见上方编辑区；这类设备不使用组次剂量。</p>
+            <p className="patient-equipment-dose-note">设备参数在下方设置。</p>
           )}
           <p className="patient-label">派给谁</p>
           <div className="patient-stack">
@@ -1842,18 +1883,6 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
               onRequestReplace={requestEquipmentReplace}
             />
           ) : null}
-          {/* 操作说明折叠收尾：有执行者反馈（待处理）时自动展开，主治好直接处理。 */}
-          <details className="patient-instructions-details" open={Boolean(activeItem.problem) || undefined}>
-            <summary>操作说明{activeItem.instructions || activeItem.caution || activeItem.position ? "（已填写）" : ""}</summary>
-            <InstructionsEditor
-              key={activeItem.id}
-              item={activeItem}
-              pending={pending}
-              draft={instructionDraftsRef.current.get(activeItem.id)}
-              onDraftChange={(values) => keepInstructionDraft(activeItem, values)}
-              onSave={(patch) => mutate(() => withVersion((v) => api.patchItem(entryId, activeItem.id, patch, v)), { success: "操作说明已保存" })}
-            />
-          </details>
           <button type="button" className="secondary" onClick={() => setActiveItemId(null)}>
             收起
           </button>
@@ -1963,6 +1992,20 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         />
       ) : null}
 
+      {assessmentOpen && !publicDemo ? (
+        <Sheet title="评估笔记" onClose={() => setAssessmentOpen(false)}>
+          <Notice notice={notice} />
+          <AssessmentEditor
+            entry={entry}
+            pending={pending}
+            draft={assessmentDraftRef.current}
+            onDraftChange={(draft) => { assessmentDraftRef.current = draft }}
+            onReview={() => setNotice(blankNotice)}
+            onSave={saveAssessment}
+          />
+        </Sheet>
+      ) : null}
+
       {noteOpen ? (
         <Sheet title="备注 / 禁忌" onClose={() => setNoteOpen(false)}>
           <Notice notice={notice} />
@@ -2066,6 +2109,12 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
                     {row.lastDoneAt ? <span className="patient-history-time">{`完于 ${clockOf(row.lastDoneAt)}`}</span> : null}
                   </p>
                   <p className="patient-history-names">{row.names || "（这天没排项）"}</p>
+                  {!publicDemo && row.assessment ? (
+                    <details className="patient-history-assessment">
+                      <summary>评估笔记</summary>
+                      <AssessmentText assessment={row.assessment} />
+                    </details>
+                  ) : null}
                 </div>
               ))}
             </div>

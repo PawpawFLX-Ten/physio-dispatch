@@ -4,9 +4,36 @@ export function instructionFields(item = {}) {
   return {
     position: text("position", 120),
     instructions: text("instructions"),
+    rationale: text("rationale", 500),
     caution: text("caution", 500),
     demoUrl: /^https:\/\//i.test(text("demoUrl", 1000)) ? text("demoUrl", 1000) : "",
   }
+}
+
+// 文字里可能在讲对侧，不能用字符串替换自动改动主治原话。
+export function sideReminder(item) {
+  const opposite = item.side === "left" ? "右" : item.side === "right" ? "左" : ""
+  if (!opposite) return ""
+  for (const text of [item.position, item.instructions, item.rationale, item.caution]) {
+    if (typeof text !== "string" || !text.includes(opposite)) continue
+    for (const line of text.split(/[。；\n]/)) {
+      const at = line.replace(/左右/g, "  ").indexOf(opposite)
+      if (at < 0) continue
+      // 只摘录相关短句，长段带教仍留在弹层中。
+      const excerpt = `${at > 14 ? "…" : ""}${line.slice(Math.max(0, at - 14), at + 22).trim()}${line.length > at + 22 ? "…" : ""}`
+      return `请核对侧别，说明中提到${opposite}侧：「${excerpt}」`
+    }
+  }
+  return ""
+}
+
+// 评估属于一次到院，不能通过模板或“照上次”变成给执行者的交代。
+export function assessmentOf(value, authMode) {
+  if (authMode === "public-demo") return null
+  const field = (key) => typeof value?.[key] === "string" ? value[key].trim().slice(0, 500) : ""
+  const findings = field("findings")
+  const pending = field("pending")
+  return findings || pending ? { findings, pending } : null
 }
 
 export function remapPlanSide(plan, side) {

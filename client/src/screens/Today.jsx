@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { api } from "../api.js"
+import { api, getDeviceId } from "../api.js"
 import { matchesInitials } from "../pinyin.js"
 import { patientTitle } from "@shared/patients.js"
+import { sideReminder } from "@shared/workflow.js"
+import { AccessibleSheet } from "../components/AccessibleSheet.jsx"
 import { ArrangeSheet } from "./ArrangeSheet.jsx"
 import { SettingsSheet } from "./SettingsSheet.jsx"
 import { TodayHandoffSheet } from "./TodayHandoffSheet.jsx"
@@ -9,19 +11,28 @@ import { ExecutionCard } from "./ExecutionCard.jsx"
 import { PULL_LIMIT, usePullToRefresh } from "../hooks/usePullToRefresh.js"
 import { useBackLayer } from "../back-layer.js"
 import "./today.css"
+import "./today-home.css"
 
 function myTaskKey(task) {
   return task?.itemId || task?.id || `${task?.entryId}:${task?.order}`
 }
 
-// 今日单视图记忆：点过「我的任务/按人/按设备」才记住；没有偏好时仍是原来的「全部」。
-function storedTodayView() {
+// 共用手机时每个人各记一份，不沿用之前整台手机共用的视图。
+function todayViewKey(staffId) {
+  return `physio-today-view:${getDeviceId()}:${staffId}`
+}
+
+function storedTodayView(snap) {
+  const staffId = snap.me?.id
+  const multi = !snap.solo && snap.staff?.length > 1
+  if (!staffId) return "all"
   try {
-    const value = localStorage.getItem("physio-today-view")
-    return value === "mine" || value === "staff" || value === "equipment" ? value : "all"
+    const value = localStorage.getItem(todayViewKey(staffId))
+    if (value === "all" || value === "mine" || value === "equipment" || (multi && value === "staff")) return value
   } catch {
-    return "all"
+    // 浏览器禁用存储时，仍按名单给出初始视图。
   }
+  return multi && snap.staff[0].id !== staffId ? "mine" : "all"
 }
 
 // 撞单自动重试的安全阀：设备任务必须已开始使用；这一项的工作内容
@@ -63,9 +74,13 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   const [arrangeOpen, setArrangeOpen] = useState(false)
   const [commandNotice, setCommandNotice] = useState("")
   const [handoffGroup, setHandoffGroup] = useState(null)
-  const [mineOnly, setMineOnly] = useState(() => storedTodayView() === "mine")
-  const [staffView, setStaffView] = useState(() => storedTodayView() === "staff")
-  const [equipmentView, setEquipmentView] = useState(() => storedTodayView() === "equipment")
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [view, setView] = useState(() => storedTodayView(snap))
+  const staffCount = snap.staff?.length || 0
+  const mineOnly = view === "mine"
+  const staffView = view === "staff" && staffCount > 1
+  const equipmentView = view === "equipment"
+  const extraView = staffView ? "按人" : equipmentView ? "按设备" : ""
   // 我的任务队列：手动展开过的后续任务（当前项和使用中设备项默认展开，不用记）。
   const [expandedKeys, setExpandedKeys] = useState(() => new Set())
   // 草稿跟着任务走：收起卡片或临时切视图不会清掉还没提交的反馈。
@@ -75,7 +90,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   const pendingRef = useRef(false)
   const [pending, setPending] = useState(false)
   const { ref: scrollRef, pull, refreshing } = usePullToRefresh({
-    enabled: !arrangeOpen && !settings && !handoffGroup,
+    enabled: !arrangeOpen && !settings && !handoffGroup && !moreOpen,
     onRefresh,
     onSuccess: () => {
       setBanner("")
@@ -85,7 +100,8 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   })
 
   // 返回键 / Escape 关弹层，而不是退出应用。
-  useBackLayer(arrangeOpen || settings || Boolean(handoffGroup), () => {
+  useBackLayer(arrangeOpen || settings || Boolean(handoffGroup) || moreOpen, () => {
+    setMoreOpen(false)
     setArrangeOpen(false)
     setSettings(false)
     setHandoffGroup(null)
@@ -149,7 +165,6 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
     return map
   }, [today])
 
-  const shownToday = mineOnly ? today.filter((entry) => (entry.mineTotal || 0) > 0) : today
   const byStaff = snap.todayByStaff || []
   const byEquipment = snap.todayByEquipment || []
   const myTasks = Array.isArray(snap.myTasks) ? snap.myTasks : null
@@ -163,15 +178,10 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   // 第一个真正可执行的任务：当前卡按它展开（使用中设备出问题后也能自动露出下一条）。
   const firstExecutableIndex = myOpenTasks.findIndex((task) => task.canExecute !== false)
 
-  // 记忆的「按人」视图在单人房间不存在：自动落回我的任务，避免打开像是空列表。
-  useEffect(() => {
-    if (staffView && (snap.staff?.length || 0) <= 1) {
-      selectTodayView("mine")
-    }
-  }, [staffView, snap.staff?.length])
   // 病人多时今日单也能搜（和加入病人一个习惯：汉字/拼音首字母都行），人少时不占地方。
   const [todayQuery, setTodayQuery] = useState("")
   const filteredToday = useMemo(() => {
+    const shownToday = mineOnly ? today.filter((entry) => (entry.mineTotal || 0) > 0) : today
     const q = todayQuery.trim()
     if (!q) return shownToday
     return shownToday.filter(
@@ -179,19 +189,17 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
         matchesInitials(q, entry.patientName) || matchesInitials(q, entry.patientCode) ||
         (entry.conditionNames || []).some((conditionName) => matchesInitials(q, conditionName)),
     )
-  }, [shownToday, todayQuery])
+  }, [today, mineOnly, todayQuery])
 
   // 有新活派给自己就震一下（第一次加载不震）。单人治疗室所有项都算自己的，
   // 自己刚加的项不该震，只有多人才提醒。
   const multi = snap.solo !== true
+  const mineCount = today.reduce((sum, entry) => sum + (entry.mineTotal || 0) - (entry.mineDone || 0), 0)
   useEffect(() => {
     if (!multi) {
       prevMineCount.current = null
       return
-    }    const mineCount = today.reduce(
-      (sum, entry) => sum + (entry.mineTotal || 0) - (entry.mineDone || 0),
-      0,
-    )
+    }
     if (prevMineCount.current != null && mineCount > prevMineCount.current) {
       if (typeof navigator.vibrate === "function") {
         navigator.vibrate(60)
@@ -202,7 +210,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
       }
     }
     prevMineCount.current = mineCount
-  }, [today, multi])
+  }, [mineCount, multi])
 
   // 前序完成、设备释放让原本等待的任务变成可执行：复用震动/横幅提醒一次，
   // 不用人反复抬头看队列。自己完成后解锁下一项是预期内的，不提醒（多人时才震）。
@@ -237,7 +245,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
     busyEntryRef.current = entry.id
     setBusyEntryId(entry.id)
     setError("")
-    Promise.resolve(api.patchItem(entry.id, entry.mineNextId, { done: true }, entry.version))
+    Promise.resolve(api.patchItem(entry.id, entry.mineNextId, { done: true }, entry.version, snap))
       .then((next) => {
         onSnap(next)
       })
@@ -248,7 +256,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
           const fresh = await api.entry(entry.id)
           const item = fresh.entry?.items?.find((row) => row.id === entry.mineNextId)
           if (canAutoComplete(item, entry.mineNextSig) && (!multi || item.assigneeId === snap.me?.id)) {
-            const next = await api.patchItem(entry.id, entry.mineNextId, { done: true }, fresh.entry?.version)
+            const next = await api.patchItem(entry.id, entry.mineNextId, { done: true }, fresh.entry?.version, snap)
             onSnap(next)
             return
           }
@@ -274,7 +282,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
     setBusyAction(patchAction(patch))
     setError("")
     try {
-      const next = await api.patchItem(task.entryId, itemId, patch, task.entryVersion)
+      const next = await api.patchItem(task.entryId, itemId, patch, task.entryVersion, snap)
       onSnap(next)
       return true
     } catch (err) {
@@ -285,7 +293,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
           const fresh = await api.entry(task.entryId)
           const item = fresh.entry?.items?.find((row) => row.id === itemId)
           if (canAutoComplete(item, task.workSig) && (snap.solo || item.assigneeId === snap.me?.id)) {
-            const next = await api.patchItem(task.entryId, itemId, patch, fresh.entry?.version)
+            const next = await api.patchItem(task.entryId, itemId, patch, fresh.entry?.version, snap)
             onSnap(next)
             return true
           }
@@ -312,16 +320,17 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
 
   const shown = Math.min(pull, PULL_LIMIT)
   const hint = refreshing ? "正在刷新" : pull > 56 ? "松开刷新" : "下拉刷新"
-  const who = [snap.date, snap.me?.name].filter(Boolean).join(" · ")
-  const mineCount = today.reduce((sum, entry) => sum + (entry.mineTotal || 0) - (entry.mineDone || 0), 0)
-  const staffCount = snap.staff?.length || 0
+  const myOpenCount = myTasks !== null ? myOpenTasks.length : mineCount
 
-  // 四个视图只能亮一个：每次切换都明确关掉另外两个，避免出现“全部 + 按设备”同时选中。
   function selectTodayView(nextView) {
-    localStorage.setItem("physio-today-view", nextView)
-    setMineOnly(nextView === "mine")
-    setStaffView(nextView === "staff")
-    setEquipmentView(nextView === "equipment")
+    setMoreOpen(false)
+    setView(nextView)
+    scrollRef.current?.scrollTo(0, 0)
+    try {
+      if (snap.me?.id) localStorage.setItem(todayViewKey(snap.me.id), nextView)
+    } catch {
+      // 无法持久化时本次切换仍然生效。
+    }
   }
 
   // 完成时刻只看时分：交班单上「完于 14:05」比完整时间戳好读。
@@ -376,82 +385,61 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
           ))
         )}
       </div>
-      <header>
-        <h1>今日单</h1>
-        <p className="muted today-sub">
-          <span>{who}</span>
-          <span className="today-sub-actions">
-            {canPrint ? (
-              <button type="button" className="today-gear" onClick={() => window.print()}>
-                打印
-              </button>
-            ) : null}
-            <button type="button" className="today-gear" onClick={() => setSettings(true)}>
-              设置
-            </button>
-          </span>
-        </p>
-        {banner ? <p className="error">{banner}</p> : null}
-        {commandNotice ? <p className="today-command-notice" role="status">{commandNotice}</p> : null}
-        {/* 弹层都关着时，行内完成这类主界面上的失败也要看得见：不能只弹回按钮。 */}
-        {error && !arrangeOpen && !settings && !handoffGroup ? (
-          <p className="error today-error" role="alert">{error}</p>
-        ) : null}
-        {live === false ? (
-          <p className="today-offline" role="status">连接断了，正在重连…恢复后自动刷新</p>
-        ) : null}
-        {syncNotice ? (
-          <p className={`today-changedby${syncPhase === "failed" ? " is-failed" : ""}`} role="status" aria-live="polite">{syncNotice}</p>
-        ) : null}
-        {rememberHint ? (
-          <div className="today-remember" role="status">
-            <span>{`${rememberHint.patientName}今天的改动只记在今天，病症档案保持原样`}</span>
-            <span className="today-remember-actions">
-              <button type="button" className="today-gear" disabled={pending} onClick={rememberCondition}>也记回病症</button>
-              <button type="button" className="today-gear" disabled={pending} onClick={() => onRememberDone?.()}>不用</button>
-            </span>
-          </div>
-        ) : null}
-        {/* 单人房间也要有「我的任务」，但派工语义不存在，所以隐藏按人和移交。 */}
-        <div className="today-tabs" role="tablist" aria-label="今日单视图">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mineOnly}
-            className={mineOnly ? "today-tab is-on" : "today-tab"}
-            onClick={() => selectTodayView("mine")}
-          >
-            {`我的任务 ${myTasks !== null ? myOpenTasks.length : mineCount}`}
+      <header className="today-home-head">
+        <div className="today-home-title">
+          <h1>今日单</h1>
+          <time dateTime={snap.date}>{snap.date}</time>
+          <span className="today-home-name">{snap.me?.name}</span>
+          <button type="button" className="today-gear" aria-haspopup="dialog" onClick={() => setSettings(true)}>
+            设置
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={!mineOnly && !staffView && !equipmentView}
-            className={!mineOnly && !staffView && !equipmentView ? "today-tab is-on" : "today-tab"}
-            onClick={() => selectTodayView("all")}
-          >
-            全部
-          </button>
-          {staffCount > 1 ? (
+        </div>
+        <div className="today-home-nav">
+          <div className="today-tabs" role="tablist" aria-label="今日单视图">
             <button
               type="button"
               role="tab"
-              aria-selected={staffView}
-              className={staffView ? "today-tab is-on" : "today-tab"}
-              onClick={() => selectTodayView("staff")}
+              aria-selected={mineOnly}
+              className={mineOnly ? "today-tab is-on" : "today-tab"}
+              onClick={() => selectTodayView("mine")}
             >
-              按人
+              我的任务 <span className="today-home-count">{myOpenCount}</span>
             </button>
-          ) : null}
+            <button
+              type="button"
+              role="tab"
+              aria-label="全部"
+              aria-selected={!mineOnly && !extraView}
+              className={!mineOnly && !extraView ? "today-tab is-on" : "today-tab"}
+              onClick={() => selectTodayView("all")}
+            >
+              全部患者
+            </button>
+          </div>
           <button
             type="button"
-            role="tab"
-            aria-selected={equipmentView}
-            className={equipmentView ? "today-tab is-on" : "today-tab"}
-            onClick={() => selectTodayView("equipment")}
+            className={extraView ? "today-home-more is-on" : "today-home-more"}
+            aria-haspopup="dialog"
+            aria-expanded={moreOpen}
+            aria-label="更多"
+            aria-description={extraView ? `当前${extraView}查看` : undefined}
+            onClick={() => setMoreOpen(true)}
           >
-            按设备
+            {extraView || "更多"}
           </button>
+        </div>
+        <div className="today-home-status">
+          {error && !arrangeOpen && !settings && !handoffGroup ? (
+            <p className="error today-error" role="alert">{error}</p>
+          ) : null}
+          {live === false ? (
+            <p className="today-offline" role="status">连接断了，正在重连…恢复后自动刷新</p>
+          ) : null}
+          {banner ? <p className="error today-error" role="status">{banner}</p> : null}
+          {commandNotice ? <p className="today-command-notice" role="status">{commandNotice}</p> : null}
+          {syncNotice ? (
+            <p className={`today-changedby${syncPhase === "failed" ? " is-failed" : ""}`} role="status">{syncNotice}</p>
+          ) : null}
         </div>
       </header>
       <div className="today-scroll" ref={scrollRef}>
@@ -459,6 +447,15 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
           {shown > 0 ? hint : ""}
         </div>
         <div className="today-shift" style={shown ? { transform: `translateY(${shown}px)` } : undefined}>
+          {rememberHint ? (
+            <div className="today-remember" role="status">
+              <span>{`${rememberHint.patientName}的改动只记在今天`}</span>
+              <span className="today-remember-actions">
+                <button type="button" className="today-gear" disabled={pending} onClick={rememberCondition}>也记回病症</button>
+                <button type="button" className="today-gear" disabled={pending} onClick={() => onRememberDone?.()}>不用</button>
+              </span>
+            </div>
+          ) : null}
           {equipmentView ? (
             byEquipment.length === 0 ? (
               <p className="today-empty">今天还没有设备任务</p>
@@ -593,6 +590,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                     // 默认只完整展开「当前可执行项 + 使用中的设备项」；后续任务压成一行摘要，
                     // 点开再看完整内容，避免整屏执行卡造成的长滚动。
                     if (!isCurrent && !inUse && !expandedKeys.has(key)) {
+                      const reminder = sideReminder(task)
                       return (
                         <button
                           key={key}
@@ -606,6 +604,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                           <span className="today-my-later-body">
                             <strong>{titleOf(task)}</strong>
                             <span className="today-my-later-target">{task.targetTitle}{task.equipmentSummary ? ` · ${task.equipmentSummary}` : ""}</span>
+                            {reminder ? <span className="today-my-later-safety">{reminder}</span> : null}
                             {task.todayLine ? <span className="today-my-later-safety">{task.todayLine}</span> : null}
                             {task.caution ? <span className="today-my-later-safety">{`特别交代：${task.caution}`}</span> : null}
                             {task.note ? <span className="today-my-later-safety">{`患者提醒：${task.note}`}</span> : null}
@@ -616,19 +615,6 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                     }
                     return (
                       <div key={key} className="today-my-expanded">
-                        {!isCurrent && !inUse ? (
-                          <button
-                            type="button"
-                            className="today-gear today-my-collapse"
-                            onClick={() => setExpandedKeys((current) => {
-                              const next = new Set(current)
-                              next.delete(key)
-                              return next
-                            })}
-                          >
-                            收起
-                          </button>
-                        ) : null}
                         <ExecutionCard
                           task={task}
                           current={isCurrent}
@@ -637,6 +623,11 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                           locked={locked}
                           problem={feedbackDrafts[key] || ""}
                           onProblemChange={(value) => setFeedbackDrafts((current) => ({ ...current, [key]: value }))}
+                          onCollapse={!isCurrent && !inUse ? () => setExpandedKeys((current) => {
+                            const next = new Set(current)
+                            next.delete(key)
+                            return next
+                          }) : undefined}
                           onOpen={() => onOpen(task.entryId)}
                           onPatch={(patch) => patchMyTask(task, patch)}
                         />
@@ -645,11 +636,13 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                   })}
                 </div>
               ) : (
-                <p className="today-empty">
-                  {myTasks.length ? "我的任务都完成了" : "今天还没有派给你的任务"}
-                </p>
+                <div className="today-empty">
+                  <p>{myTasks.length ? "我的任务都完成了" : multi ? "今天还没有派给你的任务" : "今天还没有任务"}</p>
+                  {myCompletedCount ? <span>{`已完成 ${myCompletedCount} 项`}</span> : null}
+                  <button type="button" className="today-gear" onClick={() => selectTodayView("all")}>查看全部患者</button>
+                </div>
               )}
-              {myCompletedCount ? (
+              {myCompletedCount && myOpenTasks.length ? (
                 <p className="today-my-completed">{`已完成 ${myCompletedCount} 项`}</p>
               ) : null}
             </section>
@@ -699,8 +692,8 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
               })
             )
           ) : (
-            <div className="today-list">
-              {!equipmentView && !staffView && today.length >= 8 ? (
+            <div className="today-list today-patient-list">
+              {today.length >= 8 || todayQuery ? (
                 <input
                   className="today-search today-filter"
                   type="search"
@@ -717,7 +710,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                     <button type="button" className="secondary today-clear-search" onClick={() => setTodayQuery("")}>
                       清除搜索
                     </button>
-                  ) : null}
+                  ) : !mineOnly ? <span>点「安排」添加患者</span> : null}
                 </div>
               ) : filteredToday.map((entry) => {
                 // 单人治疗室在「全部」里仍直接显示行内完成：所有项都算自己的。
@@ -730,10 +723,15 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                     className="row-btn today-row"
                     onClick={() => onOpen(todayByPatient.get(entry.patientId)?.id || entry.id, undefined, entry.firstProblemItemId || undefined)}
                   >
-                    <span className="today-name">{titleOf(entry)}</span>
+                    <span className="today-patient-heading">
+                      <span className="today-name">{titleOf(entry)}</span>
+                      {entry.visitCount > 1 ? <span className="today-visit">{`第${entry.visitCount}次`}</span> : null}
+                    </span>
+                    <span className="today-count">
+                      {inline ? `${entry.mineDone}/${entry.mineTotal}` : `${entry.doneCount}/${entry.total}`}
+                    </span>
+                    {entry.needsReview ? <span className="today-note today-review">{`${entry.needsReview} 项需主治处理${entry.firstProblemItemId ? " ›" : ""}`}</span> : null}
                     {entry.note ? <span className="today-note">{`⚠ ${entry.note}`}</span> : null}
-                    {entry.needsReview ? <span className="today-note">{`${entry.needsReview} 项需主治处理${entry.firstProblemItemId ? " · 点击直达" : " · 进入项目卡查看"}`}</span> : null}
-                    {entry.visitCount > 1 ? <span className="today-visit">{`第${entry.visitCount}次来`}</span> : null}
                     {entry.conditionNames?.length ? (
                       <span className="today-conditions">{entry.conditionNames.join("、")}</span>
                     ) : null}
@@ -743,9 +741,6 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                     {showComplete && entry.mineNextTodayLine ? (
                       <span className="today-today-line">{entry.mineNextTodayLine}</span>
                     ) : null}
-                    <span className="today-count">
-                      {inline ? `${entry.mineDone}/${entry.mineTotal}` : `${entry.doneCount}/${entry.total}`}
-                    </span>
                   </button>
                   {showComplete ? (
                     <button
@@ -764,17 +759,40 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
           )}
         </div>
       </div>
-      <div className="dock">
-        <button
-          type="button"
-          className="primary"
-          aria-haspopup="dialog"
-          aria-expanded={arrangeOpen}
-          onClick={() => setArrangeOpen(true)}
+      {!mineOnly ? (
+        <div className="dock">
+          <button
+            type="button"
+            className="primary"
+            aria-haspopup="dialog"
+            aria-expanded={arrangeOpen}
+            onClick={() => setArrangeOpen(true)}
+          >
+            安排
+          </button>
+        </div>
+      ) : null}
+      {moreOpen ? (
+        <AccessibleSheet
+          title="更多"
+          backdropClassName="sheet-back"
+          className="sheet today-home-options"
+          handleClassName="sheet-handle"
+          onClose={() => setMoreOpen(false)}
         >
-          安排
-        </button>
-      </div>
+          {staffCount > 1 ? (
+            <button type="button" className="row-btn" aria-pressed={staffView} onClick={() => selectTodayView("staff")}>按人</button>
+          ) : null}
+          <button type="button" className="row-btn" aria-pressed={equipmentView} onClick={() => selectTodayView("equipment")}>按设备</button>
+          {canPrint ? (
+            <button type="button" className="row-btn" onClick={() => {
+              setMoreOpen(false)
+              window.print()
+            }}>打印</button>
+          ) : null}
+          <button type="button" className="today-gear" onClick={() => setMoreOpen(false)}>收起</button>
+        </AccessibleSheet>
+      ) : null}
       <ArrangeSheet
         snap={snap}
         hidden={!arrangeOpen}

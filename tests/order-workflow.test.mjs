@@ -6,7 +6,7 @@ import path from "node:path"
 import { ClinicStore, todayKey } from "../server/store.js"
 import { parseQuickOrder } from "../shared/quick-order.js"
 import { buildOrderDraft } from "../shared/order-command.js"
-import { remapPlanSide } from "../shared/workflow.js"
+import { remapPlanSide, sideReminder } from "../shared/workflow.js"
 import { EQUIPMENT_TYPES } from "../shared/equipment.js"
 
 const staff = [{ id: "li", name: "小李" }, { id: "wang", name: "小王" }]
@@ -184,6 +184,115 @@ test("多人编辑说明按字段快照防止过期文本覆盖，即使界面�
   store.patchItem({ deviceId: "doc", entryId, itemId, patch: { instructions: "另一位主治刚写的", expectedInstructions: baseline } })
   assert.throws(() => store.patchItem({ deviceId: "aide", entryId, itemId, expectedVersion: store.entryById(entryId).version, patch: { instructions: "旧表单的文字", expectedInstructions: baseline } }), /说明已被别人更新/)
   assert.equal(store.entryById(entryId).items[0].instructions, "另一位主治刚写的")
+})
+
+test("模板建档直接派给实习生，带教目的、步骤和异侧原句一起到达执行卡", (t) => {
+  const { store, entryId, aide, file } = fixture(t)
+  const itemId = store.entryById(entryId).items[0].id
+  const rationale = "本次练习核对左右与动作顺序"
+  store.patchItem({ deviceId: "doc", entryId, itemId, patch: { rationale, instructions: "核对左侧。等老师示范。" } })
+  const templateId = store.saveTemplateFromEntry({ deviceId: "doc", entryId, name: "带教方案" }).templates[0].id
+  const input = { deviceId: "doc", name: "模拟乙", templateId, side: "right", assigneeId: aide.id }
+  assert.throws(() => store.createPatientFromTemplate({ ...input, assigneeId: "已离职" }), /执行人/)
+  const created = store.createPatientFromTemplate(input)
+  const restored = new ClinicStore(file)
+  restored.load()
+  const tasks = restored.view("aide").myTasks
+  assert.deepEqual(tasks.map((task) => [task.stepNumber, task.stepCount, task.supervisorName]), [[1, 2, "主治"], [2, 2, "主治"]])
+  assert.equal(tasks[0].rationale, rationale)
+  assert.equal(tasks[0].targetTitle, "右股四头肌")
+  assert.match(sideReminder(tasks[0]), /核对左侧/)
+  assert.equal(sideReminder({ ...tasks[0], side: "left" }), "")
+  store.undoLastAction({ deviceId: "doc", token: created.undoToken })
+  assert.equal(store.view("aide").myTasks.length, 0)
+})
+
+test("点选执行人只给新增项派工，换人需重新预览，口头和点选冲突不落库", (t) => {
+  const { store, patientId, entryId, aide } = fixture(t)
+  const before = structuredClone(store.entryById(entryId).items)
+  const input = { deviceId: "doc", patientId, text: "比目鱼肌牵伸5分钟", assigneeId: aide.id }
+  const preview = store.previewOrder(input)
+  assert.deepEqual(preview.draft.issues, [])
+  assert.throws(() => store.dispatchOrder({ ...input, assigneeId: store.device("doc"), token: preview.token }), /重新预览/)
+  const conflict = { ...input, text: `${input.text}给主治` }
+  const blocked = store.previewOrder(conflict)
+  assert.throws(() => store.dispatchOrder({ ...conflict, token: blocked.token }), /执行人/)
+  assert.deepEqual(store.entryById(entryId).items, before)
+  const result = store.dispatchOrder({ ...input, token: preview.token })
+  assert.deepEqual(result.entry.items.map((row) => row.assigneeId), [...before.map((row) => row.assigneeId), aide.id])
+  assert.equal(store.view("aide").myTasks.at(-1).stepNumber, 3)
+})
+
+test("从病症档案安排，点选执行人只影响本次加入的项目", (t) => {
+  const { store, patientId, entryId, aide } = fixture(t)
+  const deviceId = "doc"
+  store.addCondition({ deviceId, entryId, name: "复习" })
+  store.quickAdd({ deviceId, entryId, ...parseQuickOrder("左膝，比目鱼肌牵伸5分钟") })
+  store.leave({ deviceId, entryId, updateCondition: true })
+  store.dropEntry({ deviceId, entryId })
+  const [first, second] = store.patient(patientId).conditions
+  const added = store.addExisting({ deviceId, patientId, conditionIds: [first.id], assigneeId: aide.id })
+  assert.deepEqual(added.entry.items.map((item) => item.assigneeId), [aide.id, aide.id])
+  const next = store.addExisting({ deviceId, patientId, conditionIds: [second.id], assigneeId: store.device(deviceId) })
+  assert.deepEqual(next.entry.items.map((item) => item.assigneeId), [aide.id, aide.id, store.device(deviceId)])
+  assert.equal(store.view("aide").myTasks.length, 2)
+  assert.equal(store.view(deviceId).myTasks[0].targetId, "soleus")
+})
+
+test("未处理的反馈跨日继续暂停，照旧、接未完和口令派工一致", (t) => {
+  const { store, patientId, entryId, aide } = fixture(t)
+  const [first, second] = store.entryById(entryId).items
+  store.patchItem({ deviceId: "doc", entryId, itemId: first.id, patch: { done: true } })
+  store.patchItem({ deviceId: "doc", entryId, itemId: second.id, patch: { problem: "等待主治核对", rationale: "示范后复述" } })
+  store.state.days["2020-01-01"] = store.state.days[todayKey()]
+  delete store.state.days[todayKey()]
+  const input = { deviceId: "doc", patientId, assigneeId: aide.id }
+  const command = { ...input, text: "照上次" }
+  assert.equal(store.view("doc").patients[0].prevReview, 1)
+  for (const create of [
+    () => store.carryUnfinished(input),
+    () => store.repeatLastDay(input),
+    () => store.dispatchOrder({ ...command, token: store.previewOrder(command).token }),
+  ]) {
+    const { entry, undoToken } = create()
+    const task = store.view("aide").myTasks.at(-1)
+    assert.equal(task.rationale, "示范后复述")
+    assert.equal(task.canExecute, false)
+    assert.equal(task.problem, "等待主治核对")
+    assert.equal(entry.items.at(-1).problemBy, store.device("doc"))
+    assert.throws(() => store.patchItem({ deviceId: "aide", entryId: entry.id, itemId: task.itemId, patch: { done: true } }), /需主治处理/)
+    store.undoLastAction({ deviceId: "doc", token: undoToken })
+  }
+})
+
+test("评估仅留在当次就诊和历史，不进待办、模板、复用或公开演示", (t) => {
+  const { store, entryId, patientId, aide, file } = fixture(t)
+  const assessment = { findings: "本次检查记录甲", pending: "待确认记录乙" }
+  const expectedVersion = store.entryById(entryId).version
+  const input = { deviceId: "doc", entryId, assessment, expectedVersion }
+  const saved = store.setAssessment(input)
+  assert.deepEqual(saved.entry.assessment, assessment)
+  assert.throws(() => store.setAssessment({ ...input, assessment: { findings: "", pending: "" } }), { status: 409 })
+  store.saveTemplateFromEntry({ deviceId: "doc", entryId, name: "不带评估" })
+  store.importData({ deviceId: "doc", data: store.exportData("doc") })
+  const reloaded = new ClinicStore(file)
+  reloaded.load()
+  reloaded.state.days["2020-01-01"] = reloaded.state.days[todayKey()]
+  delete reloaded.state.days[todayKey()]
+  const next = reloaded.repeatLastDay({ deviceId: "doc", patientId, assigneeId: aide.id })
+  assert.equal(next.entry.assessment, undefined)
+  assert.deepEqual(next.entry.history.find((row) => !row.isToday).assessment, assessment)
+  assert.doesNotMatch(JSON.stringify([reloaded.view("aide"), reloaded.state.templates, next.entry.items]), /本次检查记录甲|待确认记录乙/)
+  const current = { ...input, entryId: next.entry.id, expectedVersion: next.entry.version }
+  const written = reloaded.setAssessment(current)
+  const cleared = reloaded.setAssessment({ ...current, expectedVersion: written.entry.version, assessment: { findings: " ", pending: "" } })
+  assert.equal(cleared.entry.assessment, undefined)
+  assert.equal(cleared.entry.history.find((row) => row.isToday).assessment, undefined)
+  const demo = new ClinicStore(file)
+  demo.authMode = "public-demo"
+  demo.load()
+  assert.doesNotMatch(JSON.stringify(demo.state), /本次检查记录甲|待确认记录乙/)
+  assert.throws(() => demo.setAssessment({ ...input, entryId: next.entry.id }), { status: 403 })
 })
 
 test("说明、顺序、床位和异常反馈经历保存、导出导入仍在", (t) => {

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react"
 import { targetTitle } from "@shared/catalog.js"
 import { highlightTargets } from "@shared/body-marks.js"
 import { findItemTodayMark, todayListTag } from "@shared/today-marks.js"
+import { sideReminder } from "@shared/workflow.js"
 import { isEquipmentInUse, isEquipmentItem, itemLine, linkedTargetTitles, originElement, removePast, sameIds, stepsFrom } from "./helpers.js"
 
 export function TreatmentRow({ item, index, current, solo, todayTag, todayNote = "", inspecting, dragging, offsetY, swipeX, onToggle, onAssign, onInspect, onRowPointerDown, onHandlePointerDown }) {
@@ -22,6 +23,7 @@ export function TreatmentRow({ item, index, current, solo, todayTag, todayNote =
   const cardDetail = equipment && item.equipmentSummary ? item.equipmentSummary : itemLine(item)
   const linkedTitles = linkedTargetTitles(item)
   const canInspect = highlightTargets(item).length > 0
+  const reminder = !item.done && sideReminder(item)
   return (
     <li className={rowClass} data-item={item.id}>
       <div className="patient-row-delete" aria-hidden="true">
@@ -46,6 +48,7 @@ export function TreatmentRow({ item, index, current, solo, todayTag, todayNote =
           ) : null}
           <p className={equipment ? "patient-meta is-equipment" : "patient-meta"}>{cardDetail}</p>
           {todayNote ? <p className="patient-row-today">{`今天：${todayNote}`}</p> : null}
+          {reminder ? <p className="patient-row-today">带教说明：请核对侧别</p> : null}
           {!item.done && item.canExecute === false ? <p className="patient-meta error">{item.reason}</p> : null}
           {canInspect ? (
             <button

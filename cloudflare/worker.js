@@ -46,7 +46,7 @@ export class ClinicRoom extends DurableObject {
         const value = route.handle(this.store, input)
         return value?.stage || url.pathname === "/api/health" ? { ...value, authMode: mode } : value
       }, {
-        mutating: request.method !== "GET" || exporting,
+        mutating: (request.method !== "GET" && url.pathname !== "/api/orders/preview") || exporting,
         email: request.headers.get("x-clinic-verified-email") || "", deviceId: input.deviceId,
       })
       if (result.changed) {

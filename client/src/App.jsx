@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { api, getDeviceId, noteSession } from "./api.js"
 import { parseChangeEvent } from "@shared/events.js"
 import { openLiveConnection } from "./live-connection.js"
@@ -10,6 +10,7 @@ import { Today } from "./screens/Today.jsx"
 const PatientDay = lazy(() =>
   import("./screens/PatientDay.jsx").then((module) => ({ default: module.PatientDay })),
 )
+const UNDO_WINDOW_MS = 10 * 60_000
 
 export default function App() {
   const [snap, setSnap] = useState(null)
@@ -22,7 +23,6 @@ export default function App() {
   const [rememberHint, setRememberHint] = useState(null)
   // 批量操作的撤销条提升到 App：点「打开」进病人页、Today 卸载后仍然保留入口。
   // 期限与服务端一致：10 分钟。
-  const UNDO_WINDOW_MS = 10 * 60_000
   const [lastAction, setLastAction] = useState(null)
   const [undoPending, setUndoPending] = useState(false)
   const [undoError, setUndoError] = useState("")
@@ -59,7 +59,7 @@ export default function App() {
   // 跨请求乱序守卫：远程刷新可能比本机写操作更晚返回；只接受同一服务实例内更新的 revision。
   const snapMetaRef = useRef({ instanceId: "", revision: 0 })
 
-  function acceptSnapshot(next) {
+  const acceptSnapshot = useCallback((next) => {
     if (!next || next.stage !== "ready") return next
     const revision = Number(next.revision)
     const instanceId = typeof next.instanceId === "string" ? next.instanceId : ""
@@ -67,12 +67,13 @@ export default function App() {
     if (instanceId && Number.isFinite(revision) && instanceId === current.instanceId && revision < current.revision) {
       return null
     }
-    if (instanceId && Number.isFinite(revision)) snapMetaRef.current = { instanceId, revision }
+    if (instanceId && Number.isFinite(revision)) {
+      snapMetaRef.current = { instanceId, revision, date: next.date, staffId: next.me?.id }
+    }
     return next
-  }
+  }, [])
 
-  function refresh() {
-    noteSession(snap)
+  const refresh = useCallback(() => {
     const gate = refreshGate.current
     if (gate.inflight) {
       gate.again = true
@@ -96,16 +97,24 @@ export default function App() {
     })()
     gate.inflight = cycle
     return cycle
-  }
+  }, [acceptSnapshot])
 
-  // 写接口的返回都带全套最新视图：直接喂给状态，省一次「改完再拉一遍」的往返。
-  function applySnap(next) {
+  // 今日单执行按钮可只刷新当日队列。目录只在服务端确认版本匹配后复用。
+  const applySnap = useCallback((next) => {
+    const current = snapMetaRef.current
+    if (next?.todayOnly && (current.instanceId !== next.instanceId || current.staffId !== next.me?.id ||
+      current.date !== next.date || next.revision > current.revision + 1)) {
+      refresh().catch((err) => setError(err.message))
+      return
+    }
     const accepted = acceptSnapshot(next)
     if (accepted && accepted.stage === "ready") {
       noteSession(accepted)
-      setSnap(accepted)
+      // 开单响应附带的整单（含历史、笔记）只给病人页，不放进首页缓存。
+      const { todayOnly, entry: _entry, undoToken: _token, ...board } = accepted
+      setSnap(todayOnly ? (previous) => ({ ...previous, ...board }) : board)
     }
-  }
+  }, [acceptSnapshot, refresh])
 
   // 任何入口（安排面板、移交、病人页套模板）登记可撤销动作，由 App 统一展示。
   function handleUndoable(action) {
@@ -148,20 +157,15 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [lastAction])
 
-  // 首屏 session 成功、页面可交互之后，空闲时预取病人页的懒包：
-  // 第一次点病人行不用现场下载，又不和首屏数据抢网络。
-  // 人体包（Three.js）只在没收起人体、且没有省流量模式时预取；模型仍在真正展开时再下。
+  // 只有开单端空闲时预取编辑器；人体包和模型都在实际看位置/展开人体时加载。
+  const prefetchEditor = snap?.stage === "ready" && snap.me?.id === snap.staff[0]?.id
   useEffect(() => {
-    if (snap?.stage !== "ready") return undefined
+    if (!prefetchEditor || navigator.connection?.saveData) return undefined
     let cancelled = false
     const idle = window.requestIdleCallback || ((fn) => window.setTimeout(fn, 1500))
     const handle = idle(() => {
       if (cancelled) return
       import("./screens/PatientDay.jsx").catch(() => {})
-      const saveData = navigator.connection?.saveData === true
-      if (!saveData && localStorage.getItem("physio-model-tucked") !== "1") {
-        import("./screens/BodyStage.jsx").catch(() => {})
-      }
     })
     return () => {
       cancelled = true
@@ -169,11 +173,11 @@ export default function App() {
         window.cancelIdleCallback(handle)
       }
     }
-  }, [snap?.stage])
+  }, [prefetchEditor])
 
   useEffect(() => {
     refresh().catch((err) => setError(err.message))
-  }, [])
+  }, [refresh])
 
   // 首屏打不开（开店时 Wi-Fi 还没起来是常事）：5 秒自动再试一次，别停成死屏。
   useEffect(() => {
@@ -183,23 +187,24 @@ export default function App() {
       refresh().catch((err) => setError(err.message))
     }, 5000)
     return () => clearTimeout(timer)
-  }, [error, snap])
+  }, [error, snap, refresh])
 
   // 单人治疗室不用挑身份：名单里只有一个人时自动认领，打开就是今日单。
   // 挑选界面只留给多人治疗室；第一台手机建名字的流程不受影响。
+  const autoClaimId = snap?.stage === "whoami" && snap.staff?.length === 1 ? snap.staff[0].id : null
   useEffect(() => {
-    if (snap?.stage !== "whoami" || snap.staff?.length !== 1) return undefined
+    if (!autoClaimId) return undefined
     let cancelled = false
     api
-      .claim({ staffId: snap.staff[0].id })
+      .claim({ staffId: autoClaimId })
       .then((next) => {
-        if (!cancelled && next.stage === "ready") setSnap(next)
+        if (!cancelled) applySnap(next)
       })
       .catch(() => {})
     return () => {
       cancelled = true
     }
-  }, [snap?.stage, snap?.staff?.length])
+  }, [autoClaimId, applySnap])
 
   // 别的手机一改，服务器推一条过来：停在今日单就刷新列表，开着病人页由病人页自己拉。
   // 每次连接成功（含第一次）都补拉一次：首屏 session 返回后到首连建立前的改动不能漏掉。
@@ -261,16 +266,18 @@ export default function App() {
     syncRetry.current = setTimeout(() => setPulse((n) => n + 1), 5000)
   }
 
+  const lastBoardPulse = useRef(0)
   useEffect(() => {
-    if (!pulse) return
+    if (!pulse || lastBoardPulse.current === pulse) return
     if (entryId) {
       // 病人页自己拉自己的单；它的失败提示由病人页负责。
       setSyncPhase("idle")
       setSyncNotice("")
       return
     }
+    lastBoardPulse.current = pulse
     refresh().then(() => showSyncResult(true)).catch(() => showSyncResult(false))
-  }, [pulse, entryId])
+  }, [pulse, entryId, refresh])
 
   // 今日任务角标 + 本地通知：PWA 装在主屏时能显示未完成数；页面在后台但没被系统杀掉时，
   // 新任务仍可发出本机通知。真正的锁屏推送受局域网 HTTP/系统省电限制，不做虚假承诺。
@@ -366,7 +373,7 @@ export default function App() {
     )
   }
   if (!snap) return <main className="screen"><p>正在打开治疗室…</p></main>
-  if (snap.stage !== "ready") return <>{demoNotice}<Gate snap={snap} onChange={setSnap} /></>
+  if (snap.stage !== "ready") return <>{demoNotice}<Gate snap={snap} onChange={applySnap} /></>
 
   // 撤销条在今日单和病人页都可见：点「打开」跳病人页后入口不丢。
   const undoBar = lastAction ? (
@@ -447,7 +454,7 @@ export default function App() {
               setEntryFocusId(null)
               if (meta?.remember) setRememberHint(meta.remember)
               // 返回路径上的 leave/drop 返回值就是最新视图；拿不到（如过了零点）再拉一次。
-              if (result && result.stage === "ready") setSnap(result)
+              if (result && result.stage === "ready") applySnap(result)
               else refresh().catch((err) => setError(err.message))
             }}
           />
@@ -456,7 +463,7 @@ export default function App() {
       </>
     )
   }
-  return <>{demoNotice}{undoBar}<Today snap={snap} live={live} syncPhase={syncPhase} syncNotice={syncNotice} rememberHint={rememberHint} onRememberDone={() => setRememberHint(null)} onUndoable={handleUndoable} onRefresh={refresh} onSnap={applySnap} onOpen={(id, initial, focusId) => {
+  return <>{demoNotice}{undoBar}<Today key={snap.me?.id} snap={snap} live={live} syncPhase={syncPhase} syncNotice={syncNotice} rememberHint={rememberHint} onRememberDone={() => setRememberHint(null)} onUndoable={handleUndoable} onRefresh={refresh} onSnap={applySnap} onOpen={(id, initial, focusId) => {
     setEntryId(id)
     setEntryInitial(initial || null)
     setEntryFocusId(focusId || null)

@@ -342,9 +342,12 @@ try {
   await clickButton(doctor.page, "王阿姨")
   await waitText(doctor.page, ["腘绳肌", "按摩", "沿肌纤维", "8 分钟"])
   await clickButton(doctor.page, "全部派给")
-  await waitText(doctor.page, ["小李"])
-  await clickButton(doctor.page, "小李")
-  await waitText(doctor.page, ["小李"])
+  // 清单上已有一个项目派给了小李；只点弹层内的姓名，避免误开行内改派。
+  const assignAll = doctor.page.getByRole("dialog", { name: "全部派给" })
+  await assignAll.getByRole("button", { name: "小李", exact: true }).click()
+  await assignAll.waitFor({ state: "detached" })
+  const assigned = await doctor.page.locator(".patient-who").allTextContents()
+  if (assigned.length !== 5 || assigned.some((who) => !who.includes("小李"))) throw new Error(`整单派工没有生效：${assigned}`)
   await clickButton(doctor.page, "完成")
   await waitText(doctor.page, ["已完成"])
   const bodyTaps = await run(doctor.page, `return document.body.innerText.includes("先点要治的地方")`)
@@ -355,6 +358,9 @@ try {
 
   await aide.page.goto(`${BASE}/?device=2`, { waitUntil: "load" })
   await waitText(aide.page, ["今日单", "王阿姨"])
+  // 助手首次进入的是执行队列，拖动排序要从全部患者进入。
+  await aide.page.getByRole("tab", { name: /我的任务/, selected: true }).waitFor()
+  await aide.page.getByRole("tab", { name: "全部", exact: true }).click()
   await clickButton(aide.page, "王阿姨")
   await waitText(aide.page, ["腘绳肌", "比目鱼肌"])
   await run(aide.page, `

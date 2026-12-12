@@ -84,10 +84,12 @@ export function buildOrderDraft(text, context = {}) {
     }
   }
   if (base !== "current") {
-    if ((context.current?.items || []).some((item) => item.done || item.startedAt)) issues.push("今天已开始执行，不能整单覆盖；请直接修改未开始的项")
+    if ((context.current?.items || []).some((item) => item.done || item.startedAt || item.problem)) issues.push("今天已开始执行或有反馈待处理，不能整单覆盖；请直接修改未开始的项")
     plan.items = (plan.items || []).map((item, at) => ({
       ...item, id: `draft:${at}`, done: false, completedAt: null, completedBy: null,
-      startedAt: null, startedBy: null, problem: "", problemBy: null,
+      startedAt: null, startedBy: null,
+      problem: base === "last" && !item.done ? item.problem || "" : "",
+      problemBy: base === "last" && !item.done && item.problem ? item.problemBy || null : null,
       provenance: sourceLabel,
     }))
   }
@@ -233,7 +235,7 @@ export function buildOrderDraft(text, context = {}) {
       plan.chiefSide = parsed.chief.side || plan.chiefSide || null
     }
     const previousItems = only ? items.splice(0) : []
-    if (only && previousItems.some((item) => item.done || item.startedAt)) issues.push("今天已有执行记录，请用第几项明确修改未开始的步骤，不用只做整单替换")
+    if (only && previousItems.some((item) => item.done || item.startedAt || item.problem)) issues.push("今天已有执行记录或待处理反馈，请用第几项明确修改未开始的步骤，不用只做整单替换")
     for (const item of parsed.items) {
       const matches = previousItems.filter((row) => row.targetId === item.targetId && (!item.side || row.side === item.side))
       if (matches.length > 1) issues.push("只做的同名目标不止一项，请用第几项明确选择")

@@ -10,8 +10,9 @@ function fingerprint(value) {
 }
 
 export const orderCommandMethods = {
-  orderDraft({ deviceId, patientId, text, side, sequential }) {
+  orderDraft({ deviceId, patientId, text, side, sequential, assigneeId }) {
     const staff = this.requireStaff(deviceId)
+    const assignee = this.checkAssignee(assigneeId)
     if (typeof text !== "string" || text.length > 2000) fail(400, "口令最多 2000 字")
     if (side && !["left", "right", "both"].includes(side)) fail(400, "侧别不对")
     if (sequential !== undefined && typeof sequential !== "boolean") fail(400, "顺序设置不对")
@@ -20,6 +21,18 @@ export const orderCommandMethods = {
     const lastDate = this.patientLastDays(true).get(patient.id)
     const last = lastDate ? this.state.days[lastDate].entries.find((entry) => entry.patientId === patient.id) : null
     const draft = buildOrderDraft(text, { current, last, lastDate, templates: this.state.templates, staff: this.state.staff, equipment: EQUIPMENT_TYPES, side, sequential })
+    if (assignee) {
+      // 只给本次新排的任务指定人，绝不悄悄把同一张单里的旧任务一起改派。
+      const added = draft.items.filter((item) => draft.base !== "current" || !current?.items.some((row) => row.id === item.id))
+      if (this.state.staff.some((person) => text.includes(`给${person.name}`))) {
+        draft.issues.push("口令已指定执行人，请取消点选的执行人或删去口令里的人名")
+      } else if (!added.length) {
+        draft.issues.push("没有新增项目。要改派原有项目，请取消点选并在口令中说明")
+      } else {
+        for (const item of added) item.assigneeId = assignee.id
+        draft.changes.push(`新增 ${added.length} 项交给 ${assignee.name}`)
+      }
+    }
     if (!patient.conditions.length) draft.issues.push("请先给患者建立病症")
     const focus = current?.focusConditionId || patient.conditions.at(-1)?.id
     const usage = {}
@@ -53,7 +66,7 @@ export const orderCommandMethods = {
           done: Boolean(existing?.done), completedAt: existing?.completedAt || null,
           completedBy: existing?.completedBy || null,
           startedAt: existing?.startedAt || null, startedBy: existing?.startedBy || null,
-          problem: existing?.problem || "", problemBy: existing?.problemBy || null,
+          problem: item.problem || "", problemBy: item.problemBy || null,
           provenance: item.provenance || "沿用今天",
           equipmentSummary: typed ? equipmentSummaryForItem(normalized) : "",
         }
@@ -63,7 +76,7 @@ export const orderCommandMethods = {
       }
     })
     draft.issues = [...new Set(draft.issues)]
-    const token = fingerprint({ patientId, currentId: current?.id, version: current ? entryVersion(current) : null, text, side, sequential, draft })
+    const token = fingerprint({ patientId, currentId: current?.id, version: current ? entryVersion(current) : null, text, side, sequential, assigneeId, draft })
     return { draft, token, patientName: patient.name }
   },
 

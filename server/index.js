@@ -39,7 +39,7 @@ function asyncRoute(handler) {
     // handler 同步执行，save() 触发的 SSE 广播能在这里读到这次是谁改的。
     currentOrigin = String(req.body?.deviceId || req.query?.deviceId || "")
     // 写操作统一走事务边界：保存失败（磁盘满等）时内存也回到操作前，不广播半套改动。
-    const mutating = req.method !== "GET" || req.path === "/api/data/export"
+    const mutating = (req.method !== "GET" && req.path !== "/api/orders/preview") || req.path === "/api/data/export"
     try {
       const outcome = store.run(() => handler(req), { mutating })
       res.json(outcome.body)
@@ -104,6 +104,7 @@ app.post("/api/today/entries", asyncRoute((req) => store.addExisting(req.body)))
 app.post("/api/orders/preview", asyncRoute((req) => store.previewOrder(req.body)))
 app.post("/api/orders/dispatch", asyncRoute((req) => store.dispatchOrder(req.body)))
 app.post("/api/entries/:id/workflow", asyncRoute((req) => store.configureWorkflow({ ...req.body, entryId: req.params.id })))
+app.post("/api/entries/:id/assessment", asyncRoute((req) => store.setAssessment({ ...req.body, entryId: req.params.id })))
 app.post("/api/today/entries/repeat-last", asyncRoute((req) => store.repeatLastDay(req.body)))
 app.post("/api/today/entries/carry-unfinished", asyncRoute((req) => store.carryUnfinished(req.body)))
 app.post("/api/today/reassign-open", asyncRoute((req) => store.reassignOpen(req.body)))

@@ -82,9 +82,9 @@ export function parseQuickOrder(text, options = {}) {
     return " ".repeat(phrase.length)
   })
   const issues = /改成|改为|不对|不是|换成|移到|照上次|照旧|套用|不|别|取消|停止/.test(raw)
-    ? ["这句话含修改或复用指令，请用首页「吩咐」预览整张单"] : []
+    ? ["这句话含修改或复用指令，请用首页「安排」预览整张单"] : []
   if (omitted.some((phrase) => !TARGET_ALIASES.some(([alias]) => phrase.includes(alias)) || /只做|但是|除了|或者|但/.test(phrase))) {
-    issues.push("否定范围不明确，请在首页吩咐中明确说去掉第几项，或重新输入要做的项目")
+    issues.push("否定范围不明确，请在首页「安排」中明确说去掉第几项，或重新输入要做的项目")
   }
   const spans = []
   const staff = Array.isArray(options.staff) ? options.staff : []

@@ -48,10 +48,12 @@ export class ClinicCore {
     if (!mutating) return { body: handler(), changed: false, sequence: 0, by: "" }
     const before = structuredClone(this.state)
     const previousRevision = this.revision
-    // 先推进版本号：handler 里构造的视图带上新 revision，客户端才能按它丢弃旧响应。
-    this.revision = (Number(this.revision) || 0) + 1
     try {
-      const body = handler()
+      // 与云端相同：业务内用提交前的版本判断客户端是否可以复用目录，
+      // 成功后再给返回的视图盖上新版本。
+      let body = handler()
+      this.revision = previousRevision + 1
+      if (body?.stage) body = { ...body, revision: this.revision }
       return { body, changed: true, sequence: 0, by: "" }
     } catch (error) {
       this.state = before

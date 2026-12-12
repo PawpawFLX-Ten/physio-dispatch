@@ -74,6 +74,35 @@ test("局域网 HTTP 删除必须拒绝另一台手机修改后的旧版本", { 
   assert.equal(removed.entry.items.length, 0)
 })
 
+test("执行按钮只回传今日队列；并发改了档案时必须回全量，旧客户端仍能获得整张单", async (t) => {
+  const request = await startClinic(t)
+  const deviceId = "doc"
+  await request("/api/setup", { deviceId, staffName: "主治" })
+  const first = await request("/api/patients", { deviceId, name: "模拟甲" })
+  const route = `/api/entries/${first.entry.id}`
+  await request(`${route}/chief`, { deviceId, targetId: "knee", side: "left" })
+  const added = await request(`${route}/items`, { deviceId, targetId: "quad", side: "left" })
+  const base = (snap) => ({ instanceId: snap.instanceId, date: snap.date, revision: snap.revision, staffId: snap.me.id })
+  const itemRoute = `${route}/items/${added.entry.items[0].id}`
+  // 只读预览不应让刚加载的目录失效。
+  await request("/api/orders/preview", { deviceId, patientId: first.entry.patientId, text: "第一项改成5分钟" })
+  const compact = await request(itemRoute, { deviceId, todayBase: base(added), patch: { done: true } }, "PATCH")
+  assert.equal(compact.todayOnly, true)
+  for (const field of ["entry", "patients", "templates", "equipmentTypes", "pairings"]) assert.equal(field in compact, false)
+  assert.equal(compact.myTasks[0].done, true)
+  assert.equal(compact.today[0].doneCount, 1)
+  assert.equal(compact.todayByStaff[0].done, 1)
+  assert.ok(compact.revision > added.revision)
+  await request("/api/patients", { deviceId, name: "模拟乙" })
+  const full = await request(itemRoute, { deviceId, todayBase: base(compact), patch: { done: false } }, "PATCH")
+  assert.equal(full.patients.length, 2)
+  assert.equal(full.myTasks[0].done, false)
+  assert.equal("entry" in full, false)
+  const legacy = await request(itemRoute, { deviceId, patch: { done: true } }, "PATCH")
+  assert.equal(legacy.entry.items[0].done, true)
+  assert.equal(legacy.patients.length, 2)
+})
+
 test("局域网 HTTP 同名患者：路由不丢编号，撞车返回 400，任务卡和病人页带可区分的标识", { timeout: 15000 }, async (t) => {
   const request = await startClinic(t)
   await request("/api/setup", { deviceId: "doc", staffName: "主治" })

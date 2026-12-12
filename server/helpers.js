@@ -11,7 +11,7 @@ import {
 import { sanitizePairings } from "../shared/pairings.js"
 import { canonicalTodayMarks, withoutTodayMarkFields } from "../shared/today-marks.js"
 import { normalizePatientCode } from "../shared/patients.js"
-import { instructionFields } from "../shared/workflow.js"
+import { assessmentOf, instructionFields } from "../shared/workflow.js"
 
 export function id() {
   return crypto.randomUUID()
@@ -253,6 +253,8 @@ export function sanitizeDayEntry(entry, staffIds, authMode) {
       }),
   }
   if (marks) sanitized.todayMarks = marks
+  const assessment = assessmentOf(entry.assessment, authMode)
+  if (assessment) sanitized.assessment = assessment
   return sanitized
 }
 
@@ -336,7 +338,7 @@ export function normalizeLoadedState(data, authMode) {
           .filter((entry) => entry && typeof entry === "object")
           .map((entry) => {
             // 和 sanitizeDayEntry 同一个规范形：没有标记就不带字段，重载前后导出才一致。
-            const { todayMarks: rawMarks, ...rest } = entry
+            const { todayMarks: rawMarks, assessment: rawAssessment, ...rest } = entry
             const marks = canonicalTodayMarks(rawMarks, authMode)
             const next = {
               ...rest,
@@ -354,6 +356,8 @@ export function normalizeLoadedState(data, authMode) {
                 : [],
             }
             if (marks) next.todayMarks = marks
+            const assessment = assessmentOf(rawAssessment, authMode)
+            if (assessment) next.assessment = assessment
             return next
           }),
       }

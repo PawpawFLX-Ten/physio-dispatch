@@ -90,8 +90,9 @@ export const templateMethods = {
     }
   },
 
-  createPatientFromTemplate({ deviceId, name, templateId, side, code }) {
-    this.requireStaff(deviceId)
+  createPatientFromTemplate({ deviceId, name, templateId, side, code, assigneeId }) {
+    const staff = this.requireStaff(deviceId)
+    const assignee = this.checkAssignee(assigneeId)
     const template = this.templateById(templateId)
     if (!template) fail(404, "找不到这个模板")
     if (!name?.trim()) fail(400, "请填写病人姓名")
@@ -99,7 +100,7 @@ export const templateMethods = {
     const patientName = name.trim()
     const patientCode = normalizePatientCode(code)
     // 和新建病人一样的短窗口幂等：超时重试、双击不再建第二个同名病人。
-    const contentKey = `template|${patientName}|${patientCode}|${templateId}|${side || ""}`
+    const contentKey = `template|${patientName}|${patientCode}|${templateId}|${side || ""}|${assignee?.id || ""}`
     const recent = this.recentCreateHit(deviceId, contentKey)
     if (recent) return this.entryView(deviceId, recent)
     assertPatientIdentity(this, patientName, patientCode)
@@ -107,7 +108,8 @@ export const templateMethods = {
     const patient = { id: id(), name: patientName, conditions: [condition] }
     if (patientCode) patient.code = patientCode
     this.state.patients.push(patient)
-    const entry = this.makeEntry(patient, [condition.id], condition.id)
+    const entry = this.makeEntry(patient, [condition.id], condition.id, assignee?.id)
+    entry.supervisorId = staff.id
     this.day().entries.push(entry)
     this.save()
     this.rememberCreate(deviceId, contentKey, entry.id)

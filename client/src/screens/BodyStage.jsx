@@ -47,9 +47,9 @@ function megabytes(bytes) {
   return (bytes / 1048576).toFixed(1)
 }
 
-export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder = null, highlightTargets = null, reselecting, onSelect }) {
+export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder = null, highlightTargets = null, reselecting, onSelect, readOnly = false }) {
   const viewRef = useRef(null)
-  const propsRef = useRef({ chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, onSelect })
+  const propsRef = useRef({ chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, onSelect, readOnly })
   const paintRef = useRef(() => {})
   const yawRef = useRef(null)
   const zoomRef = useRef(null)
@@ -59,7 +59,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
   // 加载失败后整段初始化重来一遍的计数器（挂进大 effect 的依赖）。
   const [attempt, setAttempt] = useState(0)
 
-  propsRef.current = { chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, onSelect }
+  propsRef.current = { chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, onSelect, readOnly }
 
   useEffect(() => {
     const view = viewRef.current
@@ -68,18 +68,12 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
     let mounted = true
     let stopped = false
     let released = false
-    let frameId = 0
+    let frameId = null
     const unlisten = []
     let renderer = null
     let labelRenderer = null
     let resizeObserver = null
     let modelInstance = null
-
-    // 按需渲染：场景只在旋转/缩放/标记变化时重画一帧，静止时不空转 60fps。
-    let dirty = true
-    function invalidate() {
-      dirty = true
-    }
 
     function listen(target, type, fn) {
       target.addEventListener(type, fn)
@@ -90,7 +84,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
       if (released) return
       released = true
       stopped = true
-      cancelAnimationFrame(frameId)
+      if (frameId !== null) cancelAnimationFrame(frameId)
       resizeObserver?.disconnect()
       for (const off of unlisten) off()
       unlisten.length = 0
@@ -136,7 +130,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
     const materialByTarget = new Map()
     let pickAnchors = {}
 
-    async function loadBody(figure) {
+    async function loadBody(figure, invalidate) {
       const blueprint = await loadBodyBlueprint((loaded) => {
         if (mounted) setProgress(loaded)
       })
@@ -166,8 +160,9 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
           const order = ordersFor(entry.id, entry.side, state)
           const label = labelAnchors.get(markKey(entry.id, entry.side))
           if (!label) continue
-          label.visible = order.length > 0
-          if (order.length) {
+          // 教学只用颜色区分目标与关联肌肉，关联列表的索引不是医嘱步骤号。
+          label.visible = !current.readOnly && order.length > 0
+          if (label.visible) {
             paintOrderLabel(
               label,
               order,
@@ -221,6 +216,26 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
     }
 
     try {
+      const scene = new Scene()
+      const camera = new PerspectiveCamera(BODY_CAMERA.fov, 1, 0.05, 30)
+      camera.position.set(BODY_CAMERA.x, BODY_CAMERA.y, BODY_CAMERA.z)
+      camera.lookAt(0, BODY_CAMERA.lookY, 0)
+
+      // 一帧内的标记、旋转、缩放和尺寸变化合并绘制；静止时不再申请下一帧。
+      function invalidate() {
+        if (stopped || frameId !== null) return
+        frameId = requestAnimationFrame(() => {
+          frameId = null
+          if (stopped) return
+          try {
+            renderer.render(scene, camera)
+            labelRenderer.render(scene, camera)
+          } catch {
+            fail()
+          }
+        })
+      }
+
       renderer = new WebGLRenderer({ antialias: true, alpha: false })
       if (!renderer.getContext()) throw new Error("webgl")
       // 背景清色跟随深浅主题：CSS 变量进不了 WebGL，在这里换；主题变化时重画一帧。
@@ -246,11 +261,6 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
       })
       view.append(renderer.domElement, labelRenderer.domElement)
 
-      const scene = new Scene()
-      const camera = new PerspectiveCamera(BODY_CAMERA.fov, 1, 0.05, 30)
-      camera.position.set(BODY_CAMERA.x, BODY_CAMERA.y, BODY_CAMERA.z)
-      camera.lookAt(0, BODY_CAMERA.lookY, 0)
-
       scene.add(new HemisphereLight(0xfff7ef, 0xc8b19a, 0.85))
       const sun = new DirectionalLight(0xffffff, 1.25)
       sun.position.set(0.6, 1.6, 1.3)
@@ -269,6 +279,14 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
       function setZoom(z) {
         camZ = Math.min(MAX_Z, Math.max(MIN_Z, z))
         camera.position.z = camZ
+        // 教学放大时跟随目标高度，避免颈部或足底被裁到画面外。
+        const { readOnly, chiefSiteId, chiefSide } = propsRef.current
+        if (readOnly) {
+          const anchors = modelInstance?.labelAnchors
+          const anchor = anchors?.get(markKey(chiefSiteId, chiefSide)) || anchors?.get(markKey(chiefSiteId, "left"))
+          const zoom = Math.max(0, 1 - camZ / BODY_CAMERA.z)
+          camera.position.y = BODY_CAMERA.y + ((anchor?.position.y ?? BODY_CAMERA.y) - BODY_CAMERA.y) * zoom
+        }
         invalidate()
       }
       zoomRef.current = (delta) => setZoom(camZ + delta)
@@ -282,7 +300,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
 
       function pick(clientX, clientY) {
         // 查看参与肌肉时点模型不派工、不点亮、不开弹层。转动和缩放仍走原来的拖拽。
-        if (highlightMarkKeys(propsRef.current.highlightTargets).size > 0) return
+        if (propsRef.current.readOnly || highlightMarkKeys(propsRef.current.highlightTargets).size > 0) return
         const rect = renderer.domElement.getBoundingClientRect()
         if (rect.width < 1 || rect.height < 1) return
         pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1
@@ -459,19 +477,6 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
       resizeObserver.observe(view)
       resize()
 
-      function tick() {
-        if (stopped) return
-        frameId = requestAnimationFrame(tick)
-        if (!dirty) return
-        dirty = false
-        try {
-          renderer.render(scene, camera)
-          labelRenderer.render(scene, camera)
-        } catch {
-          fail()
-        }
-      }
-      tick()
       // 下载进度 0.2 秒刷一次：快网上每个数据块都 setState 太频繁。
       let downloadTimer = 0
       const syncDownload = () => {
@@ -487,7 +492,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
         window.clearTimeout(downloadTimer)
       })
       syncDownload()
-      loadBody(figure).catch((err) => {
+      loadBody(figure, invalidate).catch((err) => {
         // 加载失败的具体原因挂到节点上：真机上没法开 devtools，还能从 dataset 里看出来。
         try {
           view.dataset.error = String(err?.message || err)
@@ -508,7 +513,7 @@ export function BodyStage({ chiefSiteId, chiefSide, items, painByOrder, painKeyB
 
   useEffect(() => {
     paintRef.current()
-  }, [chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets])
+  }, [chiefSiteId, chiefSide, items, painByOrder, painKeyByOrder, highlightTargets, readOnly])
 
   return (
     <section className={phase === "failed" ? "body-stage is-failed" : "body-stage"}>

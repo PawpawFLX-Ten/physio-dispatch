@@ -3,7 +3,7 @@ import { techniqueLabel, directionLabel, doseLabel, hasSides, targetById, target
 
 export const blankNotice = { text: "", tone: "ok" }
 export const pastMidnightNotice = {
-  text: "已经是新的一天。回到今日单后，可在加入病人里把昨天未完成接进今天。",
+  text: "已经是新的一天。也可返回「全部患者 → 安排」，选择「接上次未完成」。",
   tone: "error",
 }
 export const removePast = 72

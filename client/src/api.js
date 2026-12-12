@@ -122,8 +122,8 @@ export const api = {
   claim: (body) => request("/api/claim", { method: "POST", body }),
   // code 是就诊编号：同名患者靠它区分，可留空（已有同名时服务端会要求填）。
   createPatient: (name, conditionName, code) => request("/api/patients", { method: "POST", body: { name, conditionName, code } }),
-  createPatientFromTemplate: (name, templateId, side, code) =>
-    request("/api/patients/from-template", { method: "POST", body: { name, templateId, side, code } }),
+  createPatientFromTemplate: (name, templateId, side, code, assigneeId) =>
+    request("/api/patients/from-template", { method: "POST", body: { name, templateId, side, code, assigneeId } }),
   saveTemplateFromEntry: (entryId, conditionId, name, shortName) =>
     request("/api/templates", { method: "POST", body: { entryId, conditionId, name, shortName } }),
   // DELETE 也把 deviceId 放进 query：个别代理会剥掉 DELETE 的 body。
@@ -133,16 +133,18 @@ export const api = {
   previewOrder: (input) => request("/api/orders/preview", { method: "POST", body: input }),
   dispatchOrder: (input) => request("/api/orders/dispatch", { method: "POST", body: input }),
   configureWorkflow: (entryId, input) => request(`/api/entries/${entryId}/workflow`, { method: "POST", body: input }),
+  setAssessment: (entryId, assessment, expectedVersion) =>
+    request(`/api/entries/${entryId}/assessment`, { method: "POST", body: { assessment, expectedVersion } }),
   // 常见搭配：整张表一次存下，覆盖默认。
   savePairings: (pairings) => request("/api/pairings", { method: "POST", body: { pairings } }),
   quickAdd: (entryId, parsed) =>
     request(`/api/entries/${entryId}/quick-add`, { method: "POST", body: parsed }),
-  repeatLastDay: (patientId) =>
-    request("/api/today/entries/repeat-last", { method: "POST", body: { patientId } }),
-  carryUnfinished: (patientId, entryId) =>
+  repeatLastDay: (patientId, assigneeId) =>
+    request("/api/today/entries/repeat-last", { method: "POST", body: { patientId, assigneeId } }),
+  carryUnfinished: (patientId, entryId, assigneeId) =>
     request("/api/today/entries/carry-unfinished", {
       method: "POST",
-      body: { ...(patientId ? { patientId } : {}), ...(entryId ? { entryId } : {}) },
+      body: { patientId, entryId, assigneeId },
     }),
   setPatientNote: (patientId, note) =>
     request(`/api/patients/${patientId}/note`, { method: "POST", body: { note } }),
@@ -153,7 +155,7 @@ export const api = {
     request(`/api/patients/${patientId}/archive`, { method: "POST", body: { archived } }),
   deleteCondition: (patientId, conditionId) =>
     request(withDevice(`/api/patients/${patientId}/conditions/${conditionId}`), { method: "DELETE", body: {} }),
-  addExisting: (patientId, conditionIds) => request("/api/today/entries", { method: "POST", body: { patientId, conditionIds } }),
+  addExisting: (patientId, conditionIds, assigneeId) => request("/api/today/entries", { method: "POST", body: { patientId, conditionIds, assigneeId } }),
   entry: (id) => request(withDevice(`/api/entries/${id}`)),
   addCondition: (id, name) => request(`/api/entries/${id}/conditions`, { method: "POST", body: { name } }),
   setChief: (id, targetId, side) => request(`/api/entries/${id}/chief`, { method: "POST", body: { targetId, side } }),
@@ -164,10 +166,13 @@ export const api = {
       method: "POST",
       body: { ...selection, ...(expectedVersion != null ? { expectedVersion } : {}) },
     }),
-  patchItem: (id, itemId, patch, expectedVersion) =>
+  patchItem: (id, itemId, patch, expectedVersion, snap) =>
     request(`/api/entries/${id}/items/${itemId}`, {
       method: "PATCH",
-      body: { patch, ...(expectedVersion != null ? { expectedVersion } : {}) },
+      body: {
+        patch, expectedVersion,
+        todayBase: snap ? { instanceId: snap.instanceId, revision: snap.revision, date: snap.date, staffId: snap.me?.id } : undefined,
+      },
     }),
   setTodayMark: (id, mark, expectedVersion) =>
     request(`/api/entries/${id}/today-mark`, {

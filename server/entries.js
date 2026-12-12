@@ -63,6 +63,28 @@ function equipmentFieldsOf(item) {
   }
 }
 
+// 另开一日：清掉完成和设备占用，但无人处理的反馈不能因为换了日期就消失。
+function renewItem(item, assignee) {
+  return {
+    id: id(),
+    conditionId: item.conditionId,
+    sourceItemId: item.sourceItemId,
+    targetId: item.targetId,
+    side: item.side || null,
+    technique: item.technique,
+    direction: item.direction,
+    dose: structuredClone(item.dose),
+    ...equipmentFieldsOf(item),
+    assigneeId: assignee?.id || item.assigneeId || null,
+    ...(!item.done && item.problem ? { problem: item.problem, problemBy: item.problemBy || null } : {}),
+    done: false,
+    completedBy: null,
+    completedAt: null,
+    startedAt: null,
+    startedBy: null,
+  }
+}
+
 function equipmentUsageToday(store, skipItemId = null) {
   const usage = {}
   for (const entry of store.todayRecord().entries || []) {
@@ -391,7 +413,7 @@ export const entryMethods = {
   },
 
   createPatient({ deviceId, name, conditionName, code }) {
-    this.requireStaff(deviceId)
+    const staff = this.requireStaff(deviceId)
     // 新病人只需姓名：病症名可留空（占位「新病症」），定了要治的地方后自动改成可读名字。
     if (!name?.trim()) fail(400, "请填写病人姓名")
     const patientName = name.trim()
@@ -414,6 +436,7 @@ export const entryMethods = {
     if (patientCode) patient.code = patientCode
     this.state.patients.push(patient)
     const entry = this.makeEntry(patient, [condition.id], condition.id)
+    entry.supervisorId = staff.id
     this.day().entries.push(entry)
     this.save()
     this.rememberCreate(deviceId, contentKey, entry.id)
@@ -423,14 +446,15 @@ export const entryMethods = {
     return this.entryView(deviceId, entry.id)
   },
 
-  addExisting({ deviceId, patientId, conditionIds }) {
-    this.requireStaff(deviceId)
+  addExisting({ deviceId, patientId, conditionIds, assigneeId }) {
+    const staff = this.requireStaff(deviceId)
+    const assignee = this.checkAssignee(assigneeId)
     const patient = this.patient(patientId)
     const existing = this.day().entries.find((entry) => entry.patientId === patientId)
     if (existing) {
       if (conditionIds?.length) {
         for (const conditionId of conditionIds) {
-          this.attachCondition(existing, patient, conditionId)
+          this.attachCondition(existing, patient, conditionId, assignee?.id)
         }
         this.save()
         this.audit(deviceId, "病人加入今天", { 病人: this.patientLabel(patient), 加病症: conditionIds.length })
@@ -442,7 +466,8 @@ export const entryMethods = {
     for (const conditionId of ids) {
       if (!this.condition(patient, conditionId)) fail(404, "找不到病症")
     }
-    const entry = this.makeEntry(patient, ids, ids[ids.length - 1])
+    const entry = this.makeEntry(patient, ids, ids[ids.length - 1], assignee?.id)
+    entry.supervisorId = staff.id
     this.day().entries.push(entry)
     this.save()
     this.audit(deviceId, "病人加入今天", { 病人: this.patientLabel(patient) })
@@ -450,8 +475,9 @@ export const entryMethods = {
   },
 
   // 照上次的单：直接复制这位最近一天的实际单（含当天调过的顺序和派给谁）。
-  repeatLastDay({ deviceId, patientId }) {
-    this.requireStaff(deviceId)
+  repeatLastDay({ deviceId, patientId, assigneeId }) {
+    const staff = this.requireStaff(deviceId)
+    const assignee = this.checkAssignee(assigneeId)
     const patient = this.patient(patientId)
     // 先用只读的 todayRecord 判断：校验失败时别在内存里留下一个空的「今天」。
     if (this.todayRecord().entries.some((entry) => entry.patientId === patientId)) {
@@ -471,23 +497,8 @@ export const entryMethods = {
       chiefSide: last.chiefSide || null,
       sequential: Boolean(last.sequential),
       version: 0,
-      items: last.items.map((item) => ({
-        id: id(),
-        conditionId: item.conditionId,
-        sourceItemId: item.sourceItemId,
-        targetId: item.targetId,
-        side: item.side || null,
-        technique: item.technique,
-        direction: item.direction,
-        dose: structuredClone(item.dose),
-        ...equipmentFieldsOf(item),
-        assigneeId: item.assigneeId || null,
-        done: false,
-        completedBy: null,
-        completedAt: null,
-        startedAt: null,
-        startedBy: null,
-      })),
+      supervisorId: staff.id,
+      items: last.items.map((item) => renewItem(item, assignee)),
     }
     this.day().entries.push(entry)
     this.save()
@@ -499,10 +510,11 @@ export const entryMethods = {
     return { ...this.entryView(deviceId, entry.id), undoToken }
   },
 
-  // 把昨天未完成接进今天：只带未完成项与派工，不做完的项原样拷成已完成。
+  // 把上次未完成接进今天：只带未完成项及它们尚未处理的反馈。
   // entryId 给跨零点还在病人页的手机用：那张单已属昨天，按 id 反查到病人再接。
-  carryUnfinished({ deviceId, patientId, entryId }) {
-    this.requireStaff(deviceId)
+  carryUnfinished({ deviceId, patientId, entryId, assigneeId }) {
+    const staff = this.requireStaff(deviceId)
+    const assignee = this.checkAssignee(assigneeId)
     let who = patientId || null
     if (!who && typeof entryId === "string" && entryId) {
       const today = todayKey()
@@ -525,7 +537,7 @@ export const entryMethods = {
     const last = this.state.days[prevDay].entries.find((entry) => entry.patientId === patient.id)
     if (!last) fail(404, "找不到上次的那张单")
     const open = (last.items || []).filter((item) => !item.done)
-    if (!open.length) fail(400, "昨天没有未完成的项")
+    if (!open.length) fail(400, "上次没有未完成的项")
     const conditionIds = [...new Set(open.map((item) => item.conditionId).filter(Boolean))]
     const ids = conditionIds.length ? conditionIds : [...last.conditionIds]
     const entry = {
@@ -537,30 +549,15 @@ export const entryMethods = {
       chiefSide: last.chiefSide || null,
       sequential: Boolean(last.sequential),
       version: 0,
-      items: open.map((item) => ({
-        id: id(),
-        conditionId: item.conditionId,
-        sourceItemId: item.sourceItemId,
-        targetId: item.targetId,
-        side: item.side || null,
-        technique: item.technique,
-        direction: item.direction,
-        dose: structuredClone(item.dose),
-        ...equipmentFieldsOf(item),
-        assigneeId: item.assigneeId || null,
-        done: false,
-        completedBy: null,
-        completedAt: null,
-        startedAt: null,
-        startedBy: null,
-      })),
+      supervisorId: staff.id,
+      items: open.map((item) => renewItem(item, assignee)),
     }
     this.day().entries.push(entry)
     this.save()
     const undoToken = this.registerUndo(deviceId, {
-      kind: "drop", entryId: entry.id, expectedVersion: entry.version, label: `接昨天未完成 ${this.patientLabel(patient)}`,
+      kind: "drop", entryId: entry.id, expectedVersion: entry.version, label: `接上次未完成 ${this.patientLabel(patient)}`,
     })
-    this.audit(deviceId, "接昨天未完成", { 病人: this.patientLabel(patient), 上次: prevDay, 项数: open.length })
+    this.audit(deviceId, "接上次未完成", { 病人: this.patientLabel(patient), 上次: prevDay, 项数: open.length })
     return { ...this.entryView(deviceId, entry.id), undoToken }
   },
 
@@ -702,7 +699,7 @@ export const entryMethods = {
     return this.view(deviceId)
   },
 
-  makeEntry(patient, conditionIds, focusConditionId) {
+  makeEntry(patient, conditionIds, focusConditionId, assigneeId) {
     // 单人治疗室：档案带出来的项也记在那个人名下，今日单上能直接完成当前项。
     const soloStaffId = this.state.staff.length === 1 ? this.state.staff[0].id : null
     const items = []
@@ -719,7 +716,7 @@ export const entryMethods = {
           direction: item.direction,
           dose: structuredClone(item.dose),
           ...equipmentFieldsOf(item),
-          assigneeId: soloStaffId,
+          assigneeId: assigneeId || soloStaffId,
           done: false,
           completedBy: null,
           completedAt: null,
@@ -894,11 +891,22 @@ export const entryMethods = {
     return this.entryView(deviceId, entry.id)
   },
 
-  patchItem({ deviceId, entryId, itemId, patch, expectedVersion }) {
+  patchItem({ deviceId, entryId, itemId, patch, expectedVersion, todayBase }) {
     const staff = this.requireStaff(deviceId)
     const entry = this.entryById(entryId)
     assertExpectedVersion(entry, expectedVersion)
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) fail(400, "改动格式不对")
+    // 仅今日单的执行按钮可以复用本机已加载的目录。其它设备刚写过、跨天、
+    // 重启或切换身份都退回完整响应，不能用新 revision 掩盖过期档案。
+    const result = () => {
+      if (!todayBase || !Object.keys(patch).every((key) => ["done", "started", "problem"].includes(key))) {
+        return this.entryView(deviceId, entry.id)
+      }
+      // 即便需要补齐目录，首页也不需要整单、就诊历史或评估笔记。
+      const todayOnly = todayBase.instanceId === this.instanceId && todayBase.revision === this.revision &&
+        todayBase.date === todayKey() && todayBase.staffId === staff.id
+      return this.view(deviceId, { todayOnly })
+    }
     const item = entry.items.find((row) => row.id === itemId)
     if (!item) fail(404, "找不到这一项")
     if (hasOwn(patch, "expectedInstructions") && JSON.stringify(instructionFields(patch.expectedInstructions)) !== JSON.stringify(instructionFields(item))) {
@@ -936,7 +944,7 @@ export const entryMethods = {
     const candidate = structuredClone(item)
     let touched = false
     let patientAssigneeId = null
-    for (const key of ["position", "instructions", "caution", "demoUrl"]) {
+    for (const key of ["position", "instructions", "rationale", "caution", "demoUrl"]) {
       if (!hasOwn(patch, key)) continue
       if (typeof patch[key] !== "string") fail(400, "操作说明格式不对")
       if (key === "demoUrl" && patch[key] && !/^https:\/\//i.test(patch[key])) fail(400, "示范链接需要 HTTPS 地址")
@@ -1107,7 +1115,7 @@ export const entryMethods = {
 
     // 无实际变化（重复点完成、重复开始、改回同一个人…）不写盘、不推版本、不广播：
     // 别的手机不该因为一次空操作白刷一遍。派工没变化时也不重记「上次派给谁」。
-    if (JSON.stringify(candidate) === JSON.stringify(item)) return this.entryView(deviceId, entry.id)
+    if (JSON.stringify(candidate) === JSON.stringify(item)) return result()
 
     Object.assign(item, candidate)
     if (patientAssigneeId) this.patient(entry.patientId).lastAssigneeId = patientAssigneeId
@@ -1116,7 +1124,7 @@ export const entryMethods = {
     bumpEntryVersion(entry)
     this.save()
     this.audit(deviceId, "改一项", { 项: targetTitle(item.targetId, item.side || null), 改动: patch })
-    return this.entryView(deviceId, entry.id)
+    return result()
   },
 
   // 只写在今天这一单上，按目标加侧别。不回写病症，也不把病症标成改过手法。
@@ -1376,6 +1384,8 @@ export const entryMethods = {
     this.requireStaff(deviceId)
     const entry = this.entryById(entryId)
     const patient = this.patient(entry.patientId)
+    // 在同一次请求里判断是否要提示「也记回病症」，省去返回前读整单的往返。
+    const offerRemember = !updateCondition && !entry.divergedAcked && this.diverged(entry)
     // 离开前先记一份「要写回的那些病症」和本轮是否已答，写完比对：
     // 没有任何实际变化就不落盘、不广播（反复进出病人页不该惊动其他手机）。
     const snapshot = () => JSON.stringify({
@@ -1390,13 +1400,16 @@ export const entryMethods = {
     }
     // 答过这一轮就不再问：再改动（leaveAsk 重新亮起）前，反复进出病人页都直接走。
     entry.divergedAcked = !updateCondition
-    if (snapshot() === before) return this.entryView(deviceId, entry.id)
-    this.save()
-    this.audit(deviceId, "离开病人页", { 回写病症: updateCondition })
-    return this.entryView(deviceId, entry.id)
+    if (snapshot() !== before) {
+      this.save()
+      this.audit(deviceId, "离开病人页", { 回写病症: updateCondition })
+    }
+    const result = this.entryView(deviceId, entry.id)
+    result.entry.offerRemember = offerRemember
+    return result
   },
 
-  attachCondition(entry, patient, conditionId) {
+  attachCondition(entry, patient, conditionId, assigneeId) {
     const condition = this.condition(patient, conditionId)
     if (!condition) fail(404, "找不到病症")
     if (!entry.conditionIds.includes(conditionId)) entry.conditionIds.push(conditionId)
@@ -1419,7 +1432,7 @@ export const entryMethods = {
         direction: item.direction,
         dose: structuredClone(item.dose),
         ...equipmentFieldsOf(item),
-        assigneeId: soloStaffId,
+        assigneeId: assigneeId || soloStaffId,
         done: false,
         completedBy: null,
         completedAt: null,

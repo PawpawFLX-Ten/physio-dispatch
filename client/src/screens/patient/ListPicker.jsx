@@ -173,7 +173,7 @@ export function ListPicker({
               </p>
             ) : null}
             {parsed.issues?.map((issue) => <p key={issue} className="error">{issue}</p>)}
-            {parsed.omitted?.map((phrase) => <p key={phrase} className="muted">已排除：{phrase}（不会删除已有项；改单请用首页吩咐）</p>)}
+            {parsed.omitted?.map((phrase) => <p key={phrase} className="muted">已排除：{phrase}（不会删除已有项；改单请用首页「安排」）</p>)}
             <button
               type="submit"
               className="primary"

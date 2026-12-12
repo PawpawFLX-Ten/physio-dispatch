@@ -24,6 +24,7 @@ export const routes = [
   ["POST", "/api/orders/dispatch", (s, b) => s.dispatchOrder(b)],
   ["GET", "/api/entries/:entryId", (s, b) => s.entryView(b.deviceId, b.entryId)],
   ["POST", "/api/entries/:entryId/workflow", (s, b) => s.configureWorkflow(b)],
+  ["POST", "/api/entries/:entryId/assessment", (s, b) => s.setAssessment(b)],
   ["POST", "/api/entries/:entryId/conditions", (s, b) => s.addCondition(b)],
   ["POST", "/api/entries/:entryId/chief", (s, b) => s.setChief(b)],
   ["POST", "/api/entries/:entryId/items", (s, b) => s.addItem(b)],

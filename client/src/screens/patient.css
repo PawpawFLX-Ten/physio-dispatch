@@ -858,6 +858,38 @@
   line-height: 1.5;
 }
 
+.patient-history-assessment summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.patient-assessment p,
+.patient-assessment-text p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.patient-assessment-review,
+.patient-assessment-text {
+  display: grid;
+  gap: 8px;
+}
+
+.patient-assessment-review {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--card-2);
+}
+
+.patient-assessment-review [role="status"] {
+  color: var(--danger);
+}
+
 /* 人体下方的加项模式：默认手动，设备模式只多一次选择，不挡原主路径。 */
 .patient-mode-switch {
   display: inline-grid;
@@ -1548,7 +1580,7 @@
   font-size: 16px;
 }
 
-/* 项目卡尾部的操作说明折叠区：手法/剂量/派工在前，说明默认收起。 */
+/* 项目卡的带教与当日标记共享折叠样式。 */
 .patient-instructions-details {
   margin-top: 12px;
   border: 1px solid var(--line);
@@ -1583,6 +1615,33 @@
   content: "收起";
 }
 
-.patient-instructions-details .instruction-editor {
-  padding-bottom: 12px;
+.patient-teaching {
+  margin: 0 0 12px;
+}
+
+.patient-teaching summary {
+  gap: 8px;
+}
+
+.patient-teaching summary small {
+  margin-left: auto;
+}
+
+.patient-teaching .instruction-editor {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0 0 12px;
+  margin: 0;
+  border: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.patient-teaching .field input {
+  min-width: 0;
+  min-height: 46px;
+  padding: 0 12px;
+}
+
+.patient-teaching .error .secondary {
+  margin-top: 8px;
 }

@@ -1,0 +1,239 @@
+/* 今日单首页：标题、两个常用视图固定，队列和记回病症提示一起滚动。 */
+.today.screen {
+  --home-action: var(--accent);
+  padding-top: max(8px, env(safe-area-inset-top));
+}
+
+[data-theme="dark"] .today.screen {
+  --home-action: #8bd2ca;
+}
+
+.today-home-head { flex: none; }
+
+.today-home-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.today-home-title h1 {
+  margin: 0;
+  font-size: 26px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.today-home-title time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.today-home-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink-list);
+  font-weight: 700;
+}
+
+.today-home-title .today-gear,
+.today-home-options .today-gear,
+.today-shift .today-remember .today-gear,
+.today-empty .today-gear {
+  min-width: 44px;
+  color: var(--home-action);
+}
+
+.today-home-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+
+.today-home-nav .today-tabs {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  gap: 4px;
+}
+
+.today-home-nav .today-tab,
+.today-home-more {
+  min-height: 44px;
+  border-radius: 12px;
+  padding: 0 8px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.today-home-nav .today-tab {
+  flex: 1 0 auto;
+  color: var(--ink-list);
+}
+
+.today-home-count {
+  display: inline-block;
+  min-width: 22px;
+  padding: 1px 5px;
+  border-radius: 20px;
+  background: var(--accent-bg);
+  color: var(--home-action);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.today-home-more {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.today-home-more::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px 4px 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.today-home-nav .is-on {
+  background: var(--accent);
+  color: white;
+}
+
+.today-home-options {
+  display: grid;
+  gap: 8px;
+}
+
+.today-home-options h2 { font-size: 21px; }
+.today-home-options .row-btn { min-height: 48px; }
+.today-home-options [aria-pressed="true"] {
+  background: var(--accent-bg);
+  color: var(--home-action);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.today-home-status {
+  max-height: min(16vh, 96px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.today-home-status .today-command-notice { color: var(--home-action); }
+
+.today-shift .today-remember {
+  flex-wrap: nowrap;
+  padding: 2px 8px;
+  overflow-wrap: anywhere;
+}
+
+.today-shift .today-remember-actions { flex: none; }
+.today-shift .today-remember .today-gear { font-size: 14px; }
+.today-home-head + .today-scroll { padding-bottom: env(safe-area-inset-bottom); }
+.today-home-head + .today-scroll:has(+ .dock) { padding-bottom: 0; }
+
+.today-shift .today-empty {
+  margin: clamp(16px, 10vh, 88px) auto 0;
+  text-align: center;
+  font-size: 20px;
+  color: var(--ink-list);
+}
+
+.today-shift .today-empty p { margin-bottom: 6px; }
+.today-shift .today-empty span {
+  display: block;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.today-shift .today-list { gap: 8px; }
+.today-shift .today-filter { margin: 0; }
+.today-shift .today-row {
+  min-height: 58px;
+  padding: 10px 14px;
+  column-gap: 8px;
+  row-gap: 3px;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+
+.today-shift .today-name { font-size: 21px; }
+.today-shift .today-count {
+  grid-row: 1;
+  font-size: 18px;
+  color: var(--ink-list);
+}
+
+.today-patient-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.today-patient-list .today-visit { font-size: 14px; font-weight: 400; }
+.today-patient-list :is(.today-conditions, .today-today-line, .today-note) {
+  grid-column: 1 / -1;
+  font-size: 15px;
+}
+
+.today-patient-list .today-note {
+  display: block;
+  overflow: visible;
+}
+
+.today-patient-list .today-review { padding: 3px 8px; }
+
+.today.screen > .dock {
+  margin-top: 0;
+  padding-top: 6px;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+}
+
+.today.screen > .dock .primary { min-height: 50px; color: white; }
+
+/* 撤销条来自 App；只在今日单上让它尽量用一行，避免遮住短屏里的任务。 */
+.today-last-action:has(+ .today) {
+  width: min(398px, calc(100% - 32px));
+  max-height: 28vh;
+  overflow: auto;
+  flex-wrap: nowrap;
+  padding: 4px 10px;
+  bottom: calc(72px + env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+}
+
+.today-last-action:has(+ .today) .today-remember-actions { flex: none; gap: 2px; }
+
+@media (max-width: 360px) {
+  .today-home-title, .today-home-nav { gap: 5px; }
+  .today-home-title h1 { font-size: 23px; }
+  .today-home-title time { font-size: 13px; }
+  .today-home-nav .today-tab, .today-home-more { font-size: 15px; padding: 0 5px; }
+  .today-shift .today-row { padding: 9px 10px; }
+  .today-shift .today-complete { min-width: 56px; padding: 0 8px; }
+}
+
+@media (max-height: 500px) {
+  .today.screen { padding-top: env(safe-area-inset-top); }
+  .today-home-title h1 { font-size: 22px; }
+  .today-home-nav { margin: 0 0 5px; }
+  .today.screen > .dock { padding-block: 3px calc(3px + env(safe-area-inset-bottom)); }
+  .today.screen > .dock .primary { min-height: 44px; padding-block: 6px; }
+  .today-last-action:has(+ .today) { bottom: calc(52px + env(safe-area-inset-bottom)); }
+}
+
+@media print {
+  .today.screen { display: block; height: auto; max-height: none; overflow: visible; }
+  .today-last-action:has(+ .today) { display: none; }
+}

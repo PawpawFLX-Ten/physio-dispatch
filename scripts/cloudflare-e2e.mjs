@@ -109,6 +109,10 @@ try {
   if (doc.authMode !== "public-demo" || aide.authMode !== "public-demo") throw new Error("公开演示标记未传给前端")
   const created = await api("/api/patients", { name: "云端模拟患者", conditionName: "左膝" })
   const entryId = created.entry.id
+  try {
+    await api(`/api/entries/${entryId}/assessment`, { assessment: { findings: "虚构", pending: "" }, expectedVersion: created.entry.version })
+    throw new Error("公开演示竟可保存评估笔记")
+  } catch (error) { if (error.status !== 403) throw error }
   const input = { patientId: created.entry.patientId, text: "左膝，股四头肌和腘绳肌各松解5分钟，交给云端助手", sequential: true }
   const preview = await api("/api/orders/preview", input)
   if (preview.draft.issues.length) throw new Error(JSON.stringify(preview.draft.issues))
@@ -149,10 +153,13 @@ try {
   }
   const doctorPage = await phone("doc")
   const aidePage = await phone("aide")
-  await aidePage.getByRole("tab", { name: /我的任务/ }).click()
+  await aidePage.getByRole("tab", { name: /我的任务/, selected: true }).waitFor()
   const card = aidePage.locator(`.execution-card[data-item="${firstId}"]`)
   await card.getByText("主治指定体位", { exact: false }).waitFor()
+  const action = aidePage.waitForResponse((response) => response.request().method() === "PATCH" && response.url().endsWith(`/items/${firstId}`))
   await card.getByRole("button", { name: "完成并下一步", exact: true }).click()
+  const board = await (await action).json()
+  if (!board.todayOnly || board.patients || board.authMode !== "public-demo") throw new Error("任务回包应精简且保留演示模式")
   await card.waitFor({ state: "detached" })
   await doctorPage.locator(".today-row").filter({ hasText: "云端模拟患者" }).getByText("1/2", { exact: true }).waitFor()
   if (webSockets < 2) throw new Error("浏览器没有使用云端 WebSocket")
