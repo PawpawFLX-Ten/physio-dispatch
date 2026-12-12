@@ -4,6 +4,7 @@ import { directionLabel, doseLabel, targetTitle, techniqueLabel } from "@shared/
 import { PATIENT_CODE_MAX, patientIdentityClash, patientIdentityMessage, patientTitle } from "@shared/patients.js"
 import { sideReminder } from "@shared/workflow.js"
 import { api } from "../api.js"
+import { Icon } from "../components/Icon.jsx"
 import { matchesInitials } from "../pinyin.js"
 import "./today.css"
 import "./arrange.css"
@@ -28,26 +29,29 @@ function PatientSearch({ snap, query, setQuery, selectPatient, create, openBody,
 
   return (
     <>
-      <input
-        className="today-search today-command-search"
-        type="search"
-        aria-label="搜病人或输入新病人姓名"
-        placeholder="姓名、编号或拼音首字母"
-        autoFocus
-        disabled={pending}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
+      <div className="arrange-search">
+        <Icon name="search" />
+        <input
+          className="today-search today-command-search"
+          type="search"
+          aria-label="搜病人或输入新病人姓名"
+          placeholder="输入姓名新建，或搜索姓名、编号、拼音"
+          autoFocus
+          disabled={pending}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
       <div className="today-command-patients">
+        {!trimmed && patients.length ? <p className="muted">最近就诊</p> : null}
         {patients.map((patient) => (
           <button key={patient.id} type="button" className="row-btn today-command-patient" disabled={pending} onClick={() => selectPatient(patient)}>
             <span className="today-command-patient-main">
               <strong>{titleOf(patient)}</strong>
               <span className="today-command-patient-conditions">{patient.conditions.map((condition) => condition.name).join("、")}</span>
             </span>
-            {today.has(patient.id)
-              ? <span className="today-command-patient-state is-today">已在今天</span>
-              : <span className="today-command-patient-state is-new">未加入今天</span>}
+            {today.has(patient.id) ? <span className="today-command-patient-state is-today">已在今天</span> : null}
+            <Icon name="next" size={17} />
           </button>
         ))}
         {trimmed ? (
@@ -56,9 +60,10 @@ function PatientSearch({ snap, query, setQuery, selectPatient, create, openBody,
               <span>
                 <strong>{`新建：${trimmed}`}</strong>
                 <span className="today-command-patient-conditions">
-                  {namesakes ? `已有 ${namesakes} 位同名患者，请用编号区分` : "填编号、病症或选模板"}
+                  {namesakes ? `已有 ${namesakes} 位同名患者，请用编号区分` : "补充资料或选模板"}
                 </span>
               </span>
+              <Icon name="next" size={17} />
             </button>
             {!namesakes ? (
               <button type="button" className="primary" disabled={pending} onClick={() => openBody(trimmed)}>
@@ -67,7 +72,7 @@ function PatientSearch({ snap, query, setQuery, selectPatient, create, openBody,
             ) : null}
           </div>
         ) : null}
-        {!patients.length && !trimmed ? <p className="muted">输入姓名即可新建。</p> : null}
+        {!patients.length && !trimmed ? <p className="muted">新患者只需姓名，接着就能点人体开单。</p> : null}
       </div>
     </>
   )
@@ -158,6 +163,7 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
   const [error, setError] = useState("")
   const [checked, setChecked] = useState([])
   const [extraOpen, setExtraOpen] = useState(false)
+  const [editRepeat, setEditRepeat] = useState(false)
   const [conditionName, setConditionName] = useState("")
   const [patientCode, setPatientCode] = useState("")
   const busy = useRef(false)
@@ -212,6 +218,7 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
     setAssigneeId(undefined)
     setChecked(patient ? patient.conditions.map((condition) => condition.id) : [])
     setExtraOpen(false)
+    setEditRepeat(false)
     setPatientCode("")
     setConditionName("")
   }
@@ -345,13 +352,15 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
         <div className="sheet-handle" />
         <div className="today-command-heading">
           <div>
-            <h2 id="arrange-title">{selected ? titleOf(selected) : newName ? `新病人：${newName}` : "搜病人或输新名字"}</h2>
+            <h2 id="arrange-title">{selected ? titleOf(selected) : newName ? `新患者：${newName}` : "安排患者"}</h2>
             {selected ? (
               <p className="muted">{selectedEntry ? `已在今天 ${selectedEntry.doneCount}/${selectedEntry.total}` : `未加入今天${canRepeat ? ` · 上次 ${selected.prevDay}` : ""}`}</p>
             ) : null}
           </div>
           {selected || newName ? <button type="button" className="today-gear" disabled={pending} onClick={() => switchPatient()}>换病人</button> : null}
-          <button type="button" className="today-gear" disabled={pending} onClick={onClose}>收起</button>
+          <button type="button" className="today-gear arrange-close" disabled={pending} onClick={onClose}>
+            <Icon name="close" /><span className="sr-only">收起</span>
+          </button>
         </div>
         {error ? <p className="error" role="alert">{error}</p> : null}
         {!selected && !newName ? (
@@ -375,21 +384,20 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
               />
             </label>
             {namesakes.length ? <p className="muted" role="status">同名患者：{namesakes.map((patient) => patient.code || "未填编号").join("、")}</p> : null}
+            <label className="field arrange-line">病症名称
+              <input value={conditionName} placeholder="可选，如左膝" disabled={pending} onChange={(event) => setConditionName(event.target.value)} />
+            </label>
+            <button type="button" className="primary" disabled={pending} onClick={() => createPatient()}>空白开始，进去点选</button>
             {templates.length ? (
-              <div className="arrange-block">
+              <details className="arrange-block">
+                <summary>从模板开始</summary>
                 <div className="arrange-options">
                   {hasTemplateItems ? assigneeField : null}
                   {sideField}
                 </div>
                 <Templates templates={templates} pending={pending} onPick={createPatient} creating />
-              </div>
+              </details>
             ) : null}
-            <div className="arrange-block">
-              <label className="field arrange-line">病症名称
-                <input value={conditionName} placeholder="可选，如左膝" disabled={pending} onChange={(event) => setConditionName(event.target.value)} />
-              </label>
-              <button type="button" className={templates.length ? "secondary" : "primary"} disabled={pending} onClick={() => createPatient()}>空白开始，进去点选</button>
-            </div>
           </section>
         ) : null}
 
@@ -403,45 +411,53 @@ export function ArrangeSheet({ snap, hidden, onClose, onSnap, onOpen, onAction, 
               </>
             ) : null}
             {assigneeField}
-            {canRepeat ? (
+            {canRepeat && !text.trim() ? (
               <div className="arrange-quick">
-                <button type="button" className="primary" disabled={pending || Boolean(text.trim())} onClick={repeatLast}>
-                  {modifiers && !text.trim() ? "照上次 · 预览" : "照上次的单"}
+                <button type="button" className="primary" disabled={pending} onClick={repeatLast}>
+                  {modifiers ? "照上次 · 预览" : "照上次的单"}
                 </button>
                 {selected.hasUnfinishedPrev ? (
                   <button type="button" className="secondary" disabled={pending || modifiers} onClick={carryUnfinished}>接上次未完成</button>
                 ) : null}
               </div>
             ) : null}
-            <div className="arrange-block">
-              <div className="arrange-label">
-                <label htmlFor="arrange-input">说变化</label>
-                {modifiers ? <button type="button" className="today-gear" disabled={pending} onClick={resetOrder}>重置变化</button> : null}
+            {canRepeat && !modifiers ? (
+              <button type="button" className="arrange-edit" disabled={pending} aria-expanded={editRepeat}
+                onClick={() => setEditRepeat(!editRepeat)}>
+                调整方案{templates.length ? "或套用模板" : ""}<Icon name="down" size={17} />
+              </button>
+            ) : null}
+            {!canRepeat || editRepeat || modifiers ? (
+              <div className="arrange-block">
+                <div className="arrange-label">
+                  <label htmlFor="arrange-input">{canRepeat ? "调整方案" : "一句话安排"}</label>
+                  {modifiers ? <button type="button" className="today-gear" disabled={pending} onClick={resetOrder}>重置变化</button> : null}
+                </div>
+                <textarea
+                  id="arrange-input" ref={inputRef} className="today-search today-command-input" value={text}
+                  disabled={pending} aria-label="输入吩咐" rows={2}
+                  placeholder={canRepeat ? "照上次，第二项改成5分钟" : selectedEntry ? "第二项改成5分钟" : "左膝，股四头肌按摩8分钟"}
+                  onChange={(event) => change(setText, event.target.value)}
+                />
+                <Templates templates={templates} pending={pending} onPick={(template) => change(setText, `套用${template.shortName || template.name}`)} />
+                <div className="arrange-options">
+                  {sideField}
+                  <label className="workflow-check" title="前一步完成后才能做下一步">
+                    <input
+                      type="checkbox" checked={sequential ?? preview?.draft.sequential ?? Boolean(sourceSequential)}
+                      disabled={pending} onChange={(event) => change(setSequential, event.target.checked)}
+                    />
+                    按顺序执行
+                  </label>
+                </div>
+                {preview ? <OrderPreview draft={preview.draft} staff={snap.staff} patient={selected} entry={selectedEntry} /> : null}
+                {text.trim() ? (
+                  <button type="submit" className="primary today-command-submit" disabled={pending || Boolean(preview?.draft.issues.length)}>
+                    {pending ? "正在处理…" : preview ? "确认派发" : "预览安排"}
+                  </button>
+                ) : null}
               </div>
-              <textarea
-                id="arrange-input" ref={inputRef} className="today-search today-command-input" value={text}
-                disabled={pending} aria-label="输入吩咐" rows={2}
-                placeholder={canRepeat ? "照上次，第二项改成5分钟" : selectedEntry ? "第二项改成5分钟" : "左膝，股四头肌按摩8分钟"}
-                onChange={(event) => change(setText, event.target.value)}
-              />
-              <Templates templates={templates} pending={pending} onPick={(template) => change(setText, `套用${template.shortName || template.name}`)} />
-              <div className="arrange-options">
-                {sideField}
-                <label className="workflow-check" title="前一步完成后才能做下一步">
-                  <input
-                    type="checkbox" checked={sequential ?? preview?.draft.sequential ?? Boolean(sourceSequential)}
-                    disabled={pending} onChange={(event) => change(setSequential, event.target.checked)}
-                  />
-                  按顺序执行
-                </label>
-              </div>
-              {preview ? <OrderPreview draft={preview.draft} staff={snap.staff} patient={selected} entry={selectedEntry} /> : null}
-              {text.trim() ? (
-                <button type="submit" className="primary today-command-submit" disabled={pending || Boolean(preview?.draft.issues.length)}>
-                  {pending ? "正在处理…" : preview ? "确认派发" : "预览安排"}
-                </button>
-              ) : null}
-            </div>
+            ) : null}
             {!selected.conditions.length ? <p className="error">这个病人还没有病症</p> : null}
             {unjoined.length && !modifiers ? (
               <div className="arrange-block arrange-conditions">

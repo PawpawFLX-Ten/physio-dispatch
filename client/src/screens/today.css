@@ -8,23 +8,10 @@
   padding-bottom: 0;
 }
 
-.today h1 {
-  font-size: 40px;
-  font-weight: 700;
-  margin-bottom: 4px;
-}
-
-.today-sub {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-}
-
 .today-gear {
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--action);
   min-height: 44px;
   padding: 0 4px;
   font-size: 16px;
@@ -154,18 +141,11 @@
   background: var(--press);
 }
 
-.today .dock {
-  margin: 8px -16px 0;
-  flex-shrink: 0;
-  background: var(--bg);
-}
-
-.today .dock .primary,
 .sheet .primary {
   width: 100%;
-  min-height: 56px;
-  font-size: 20px;
-  font-weight: 700;
+  min-height: 50px;
+  font-size: 17px;
+  font-weight: 600;
 }
 
 .sheet-back {
@@ -175,32 +155,32 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: rgba(28, 25, 21, 0.45);
+  background: rgb(13 28 53 / 38%);
 }
 
 .sheet {
-  width: min(430px, 100%);
+  width: min(510px, 100%);
   max-height: min(88vh, 760px);
   overflow: auto;
-  background: var(--bg);
+  background: var(--card);
   border-radius: 22px 22px 0 0;
-  padding: 10px 16px calc(20px + env(safe-area-inset-bottom));
-  box-shadow: 0 -10px 28px rgba(28, 25, 21, 0.2);
+  padding: 8px var(--gutter) calc(20px + env(safe-area-inset-bottom));
+  box-shadow: 0 -10px 28px rgb(9 25 52 / 8%);
   animation: sheet-rise 200ms ease-out;
 }
 
 .sheet-handle {
-  width: 52px;
-  height: 5px;
+  width: 38px;
+  height: 4px;
   margin: 4px auto 8px;
   border-radius: 999px;
   background: var(--line);
 }
 
 .sheet h2 {
-  margin: 0;
-  font-size: 28px;
-  font-weight: 700;
+  margin: 8px 0;
+  font-size: 21px;
+  font-weight: 600;
   letter-spacing: -0.03em;
 }
 
@@ -216,12 +196,6 @@
   top: 0;
   z-index: 1;
   background: var(--bg);
-}
-
-.sheet-existing {
-  margin-top: 8px;
-  padding-top: 4px;
-  border-top: 1px solid var(--line);
 }
 
 .patient-list,
@@ -284,60 +258,10 @@
   to { transform: translateY(0); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sheet { animation: none; }
-}
-
-.today-tabs {
-  display: flex;
-  gap: 8px;
-  margin: 6px 0 2px;
-  overflow-x: auto;
-}
-
-.today-tab {
-  flex-shrink: 0;
-  white-space: nowrap;
-  border: 1px solid var(--line);
-  background: var(--card-2);
-  color: var(--muted-2);
-  border-radius: 999px;
-  min-height: 44px;
-  padding: 0 16px;
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.today-tab.is-on {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
-}
-
-@media (max-width: 360px) {
-  .today-tab { padding: 0 10px; font-size: 14px; }
-}
-
-.today-template-form {
-  padding: 8px 0 12px;
-  border-bottom: 1px solid var(--line);
-}
-
 .today-template-buttons {
   display: flex;
   gap: 12px;
   margin-top: 8px;
-}
-
-.today-same-name {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 4px 0;
-}
-
-.today-same-name .error {
-  margin: 0;
 }
 
 .today-search {
@@ -413,7 +337,7 @@
   border-radius: 999px;
   padding: 2px 8px;
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--action);
   font-size: 13px;
   font-weight: 700;
 }
@@ -522,7 +446,7 @@
 .today-equipment-state.is-done,
 .today-equipment-state.is-in-use {
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--action);
 }
 
 .today-equipment-state.is-in-use {
@@ -543,7 +467,7 @@
 .today-equipment-badge.is-done,
 .today-equipment-badge.is-in-use {
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--action);
 }
 
 .today-equipment-badge.is-in-use {
@@ -624,25 +548,12 @@
   margin: 0 0 6px;
 }
 
-.today-repeat {
-  display: block;
-  width: calc(100% - 24px);
-  margin: 4px 12px 8px;
-  border: 1px solid #c45c26;
-  background: var(--danger-bg);
-  color: var(--danger);
-  border-radius: 10px;
-  min-height: 44px;
-  font-size: 15px;
-  font-weight: 700;
-}
-
 .today-command-notice {
   margin: 0 0 6px;
   padding: 6px 10px;
   border-radius: 8px;
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--action);
   font-size: 14px;
   font-weight: 700;
 }
@@ -655,7 +566,7 @@
   font-weight: 700;
 }
 
-/* 别人刚改过数据：被动看一眼是谁动的，几秒自动收掉；失败态换红色常驻，直到重试成功。 */
+/* 正常同步交给读屏播报；失败态常驻，直到重试成功。 */
 .today-changedby {
   margin: 0 0 6px;
   color: var(--muted);
@@ -720,10 +631,6 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.today-command-patient.is-new strong {
-  color: var(--accent);
 }
 
 /* 我的任务：跨病人扁平队列；动作按钮在行外，避免按钮套按钮。 */
@@ -802,13 +709,6 @@
   overflow-wrap: anywhere;
 }
 
-.today-my-completed {
-  margin: 14px 2px 0;
-  color: var(--muted-2);
-  font-size: 14px;
-  font-weight: 700;
-}
-
 /* 按人视图的移交入口与弹层。 */
 .today-staff-title {
   align-items: center;
@@ -829,7 +729,7 @@
   min-height: 44px;
   padding: 0 12px;
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--action);
   font-size: 13px;
   font-weight: 700;
 }
@@ -907,21 +807,20 @@
 .execution-card.today-my-wrap {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 6px 14px 14px;
-  border: 1px solid var(--line);
+  gap: 14px;
+  padding: 10px var(--gutter) 18px;
+  border: 0;
   border-radius: 18px;
   background: var(--card);
   overflow-wrap: anywhere;
 }
 .execution-card.is-current {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: 0 3px 16px #172f5e08;
 }
 .execution-card p,
 .execution-lesson > p { margin: 0; white-space: pre-wrap; }
-.execution-heading { display: flex; align-items: center; gap: 10px; }
-.execution-heading h3 { margin: 0; min-width: 0; font-size: 20px; }
+.execution-heading { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.execution-heading h3 { margin: 0; min-width: 0; font-size: 18px; }
 .execution-patient {
   min-height: 44px;
   padding: 0;
@@ -940,7 +839,7 @@
   border-width: 2px 2px 0 0;
   transform: rotate(45deg);
 }
-.execution-bed { color: var(--muted); font-size: 16px; font-weight: 700; }
+.execution-bed { color: var(--muted); font-size: 15px; font-weight: 500; }
 .execution-collapse,
 .execution-close { flex: none; margin-left: auto; min-width: 44px; }
 .execution-status {
@@ -953,17 +852,18 @@
   color: var(--muted);
 }
 .execution-step {
-  padding: 3px 8px;
-  border-radius: 7px;
-  background: var(--accent-bg);
-  color: var(--accent);
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.execution-started { color: var(--accent); }
+.execution-status:not(:empty) { padding-bottom: 6px; }
+.execution-started { color: var(--action); }
 .execution-paused { color: var(--danger-strong); white-space: pre-wrap; }
-.execution-body { display: grid; gap: 3px; line-height: 1.45; }
-.execution-target { margin: 0; font-size: 24px; line-height: 1.25; }
-.execution-detail { font-size: 18px; font-weight: 600; color: var(--ink-2); }
+.execution-body { display: grid; gap: 6px; line-height: 1.45; }
+.execution-target { margin: 0; font-size: 25px; line-height: 1.3; font-weight: 650; }
+.is-current .execution-target { font-size: 28px; }
+.execution-detail { font-size: 17px; color: var(--ink-2); }
 .execution-position { font-size: 16px; }
 .execution-notices {
   display: grid;
@@ -979,18 +879,21 @@
 .execution-reminder,
 .execution-note { color: var(--danger); font-weight: 700; }
 .execution-reminder { color: var(--danger-strong); }
-.execution-tools { display: flex; gap: 8px; }
+.execution-tools { display: flex; gap: 12px; padding-block: 3px; border-top: 1px solid var(--line); }
 .execution-tools button {
-  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-height: 44px;
-  padding: 0 4px;
+  padding: 0;
   border: 0;
   border-radius: 11px;
-  background: var(--accent-bg);
-  color: var(--accent);
-  font-size: 16px;
-  font-weight: 700;
+  background: none;
+  color: var(--action);
+  font-size: 15px;
+  font-weight: 500;
 }
+.execution-tools:has(button:nth-child(3)) { justify-content: space-between; }
 .execution-tools button:active,
 .execution-patient:active { background: var(--press); }
 .execution-card button:focus-visible {
@@ -999,16 +902,26 @@
 }
 .execution-card .execution-actions {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   gap: 8px;
 }
 .execution-actions button,
 .execution-report button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: 50px;
   border-radius: 13px;
   padding: 8px 6px;
-  font-size: 17px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
+}
+.execution-actions .secondary { background: var(--card-2); color: var(--ink-2); box-shadow: none; font-weight: 500; }
+@media (max-width: 360px) {
+  .execution-actions button { gap: 4px; font-size: 15px; }
+  .execution-tools button { gap: 4px; font-size: 14px; }
+  .execution-card.today-my-wrap { padding-inline: 12px; }
 }
 .execution-actions.has-device .primary { grid-column: 1 / -1; }
 .execution-actions .primary { color: white; }
@@ -1027,7 +940,8 @@
 }
 .execution-teaching .sheet-handle,
 .execution-lesson { grid-column: 1 / -1; }
-.execution-teaching h2 { font-size: 23px; }
+.execution-teaching h2 { font-size: 21px; }
+.execution-teaching .execution-close { color: var(--muted); margin-right: -10px; }
 .execution-lesson {
   display: grid;
   align-self: stretch;
@@ -1038,14 +952,13 @@
   overscroll-behavior: contain;
   line-height: 1.6;
 }
-.execution-instructions,
-.execution-rationale {
+.execution-instructions, .execution-rationale {
   padding: 12px 14px;
   border-radius: 14px;
-  background: var(--card);
+  background: var(--card-2);
 }
 .execution-demo { font-weight: 700; text-align: center; text-decoration: none; }
-.execution-model-target { font-weight: 700; }
+.execution-model-target { font-weight: 600; margin: 0; }
 .execution-model-linked { font-size: 16px; }
 .execution-model-target::before,
 .execution-model-linked::before {
@@ -1067,12 +980,16 @@
 .execution-model-status { display: grid; place-content: center; gap: 8px; }
 .execution-teaching .body-stage-view { inset: 20px 0 60px; }
 .execution-teaching .body-stage-credit { color: var(--muted); white-space: normal; }
-.execution-teaching .body-stage-actions { left: 8px; max-width: none; flex-wrap: nowrap; }
-.execution-teaching .body-stage-actions button { flex: 1; min-width: 0; padding: 4px; font-size: 15px; }
+.execution-teaching .body-stage-actions { left: 8px; max-width: none; flex-wrap: nowrap; justify-content: space-between; }
+.execution-teaching .body-stage-actions button { min-width: 44px; padding: 4px; font-size: 14px; }
 .location-caption, .location-controls { display: flex; align-items: center; gap: 8px; }
 .location-caption { flex-wrap: wrap; justify-content: space-between; }
 .location-caption span, .location-hint { color: var(--muted); font-size: 15px; }
 .location-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   flex: 1 1 auto;
   min-height: 44px;
   padding: 8px;
@@ -1086,13 +1003,6 @@
 .location-controls .primary { background: var(--accent); color: white; }
 .location-controls .secondary { flex: none; width: auto; }
 .sheet-back:has(.execution-teaching) { z-index: 70; }
-[data-theme="dark"] .execution-step,
-[data-theme="dark"] .execution-tools button,
-[data-theme="dark"] .execution-started,
-[data-theme="dark"] .execution-close,
-[data-theme="dark"] .execution-collapse {
-  color: #a7d8d3;
-}
 
 .today-command-sheet {
   max-height: min(90vh, 780px);
@@ -1180,61 +1090,56 @@
   white-space: nowrap;
 }
 
-.today-command-patient-state.is-today {
-  background: var(--accent-bg);
-  color: var(--accent);
-}
-
-.today-command-patient-state.is-new {
-  background: var(--card);
-  color: var(--muted-2);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-
-/* 设置页设备台账：默认折叠，只占一行，展开后按设备类型看机台。 */
-.settings-equipment-ledger {
-  margin-top: 18px;
-  padding-top: 4px;
+/* 设置按操作折叠，默认只显示当前身份和入口。 */
+.settings-sheet > details {
   border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }
-
-.settings-equipment-ledger > summary {
+.settings-sheet > details[open] { padding-bottom: 14px; }
+.settings-sheet > details > summary {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 48px;
+  min-height: 52px;
   list-style: none;
   cursor: pointer;
-  font-size: 15px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 500;
   color: var(--ink);
 }
-
-.settings-equipment-ledger > summary::-webkit-details-marker {
-  display: none;
-}
-
-.settings-equipment-ledger > summary::before {
-  content: "▸";
-  color: var(--accent);
-  font-size: 17px;
-  line-height: 1;
+.settings-sheet summary::-webkit-details-marker { display: none; }
+.settings-sheet > details > summary::after {
+  content: "";
+  flex: none;
+  margin: -4px 6px 0 auto;
+  width: 7px;
+  height: 7px;
+  border: solid var(--soft);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
   transition: transform 160ms ease-out;
 }
-
-.settings-equipment-ledger[open] > summary::before {
-  transform: rotate(90deg);
+.settings-sheet > details[open] > summary::after { transform: translate(3px, 4px) rotate(225deg); }
+.settings-sheet summary > span {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 400;
+  text-align: right;
+  flex: 1;
 }
-
-.settings-equipment-summary-title {
-  margin-right: auto;
+.settings-sheet .patient-name { font-size: 16px; font-weight: 500; }
+.settings-sheet .patient-row { flex-direction: row; min-height: 48px; align-items: center; padding: 8px 12px; }
+.settings-sheet .patient-row.is-me { box-shadow: none; color: var(--action); }
+.settings-sheet .patient-list { margin-bottom: 14px; }
+.settings-identity .patient-list {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
 }
-
-.settings-equipment-summary-meta {
-  color: var(--muted-2);
-  font-size: 13px;
-  font-weight: 500;
-}
+.settings-sheet > .secondary { width: 100%; margin-top: 8px; }
+.settings-sheet .muted, .settings-sheet .error { margin: 4px 0 12px; font-size: 15px; }
+.settings-sheet .patient-row.today-template-row { justify-content: space-between; gap: 12px; }
+.settings-sheet .today-template-row > :not(.patient-name) { flex: none; }
 
 .settings-equipment-note {
   margin: 0 0 10px;
@@ -1276,7 +1181,7 @@
 }
 
 .settings-equipment-shared {
-  color: var(--accent);
+  color: var(--action);
   font-weight: 700;
 }
 
@@ -1289,7 +1194,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .settings-equipment-ledger > summary::before { transition: none; }
+  .settings-sheet > details > summary::after { transition: none; }
+  .sheet { animation: none; }
 }
 
 /* 交班单：屏幕上不显示，打印时只出这一块 */

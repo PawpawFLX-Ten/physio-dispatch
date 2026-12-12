@@ -1,53 +1,68 @@
 :root {
-  /* 调色板令牌：浅色是原配色，深色整套跟随系统（prefers-color-scheme）。
-     零操作零设置：昏暗治疗室里自动换，不改任何交互。 */
-  --ink: #1c1915;
-  --ink-2: #3a2f26;
-  --page: #d9d2c5;
-  --bg: #f6f1e7;
-  --card: #fffdf8;
-  --card-veil: #fffdf8e6;
-  --card-2: #fbf6ee;
-  --line: #e4dccb;
-  --muted: #5e584e;
-  --muted-2: #6b5c4c;
-  --muted-3: #6f675c;
-  --soft: #8a7a68;
-  --ink-list: #4a3b32;
-  --accent: #0f5f5c;
-  --accent-bg: #e7f0ef;
-  --press: #efe7d8;
-  --danger: #8d3418;
-  --danger-strong: #a2241c;
-  --danger-bg: #f7ddd8;
+  color-scheme: light;
+  --ink: #162338;
+  --ink-2: #35445c;
+  --page: #edf1f6;
+  --bg: #f5f7fb;
+  --card: #fff;
+  --card-veil: #ffffffed;
+  --card-2: #f4f6fa;
+  --line: #e3e8f0;
+  --muted: #606f84;
+  --muted-2: #55647b;
+  --muted-3: #65758b;
+  --soft: #8391a5;
+  --ink-list: #334561;
+  --accent: #215bd8;
+  --action: var(--accent);
+  --accent-bg: #edf3ff;
+  --press: #e8eef7;
+  --danger: #aa3c2b;
+  --danger-strong: #b93525;
+  --danger-bg: #fff0ed;
+  --success: #137764;
+  --demo-bg: #fff6e5;
+  --demo-ink: #835516;
+  --model-bg: radial-gradient(ellipse at 50% 42%, #fff, #e9eff7 85%);
+  --gutter: clamp(14px, 4.6vw, 22px);
+  --demo-height: 34px;
 }
 [data-theme="dark"] {
-  --ink: #ece5d8;
-  --ink-2: #cabfae;
-  --page: #12100d;
-  --bg: #201d18;
-  --card: #2a261f;
-  --card-veil: #2a261fe6;
-  --card-2: #26221b;
-  --line: #3d372c;
-  --muted: #a89f8d;
-  --muted-2: #9c9280;
-  --muted-3: #8f8674;
-  --soft: #867c6b;
-  --ink-list: #d8cfc0;
-  --accent: #35837d;
-  --accent-bg: #1d312e;
-  --press: #2e2a22;
-  --danger: #e0917a;
-  --danger-strong: #ff9d8a;
-  --danger-bg: #45201b;
+  color-scheme: dark;
+  --ink: #eef3fc;
+  --ink-2: #d5def0;
+  --page: #0b111c;
+  --bg: #101824;
+  --card: #192436;
+  --card-veil: #1b283ced;
+  --card-2: #202e42;
+  --line: #2f4057;
+  --muted: #aab9d0;
+  --muted-2: #adbbd0;
+  --muted-3: #98a9c1;
+  --soft: #95a5be;
+  --ink-list: #d2ddf2;
+  --accent: #305fd3;
+  --action: #9bbcff;
+  --accent-bg: #233958;
+  --press: #283850;
+  --danger: #ffb2a7;
+  --danger-strong: #ff9d92;
+  --danger-bg: #48282c;
+  --success: #7bdac4;
+  --demo-bg: #332c23;
+  --demo-ink: #edc689;
+  --model-bg: radial-gradient(ellipse at 50% 42%, #314056, #121c2c 90%);
 }
 :root {
   color: var(--ink);
   background: var(--page);
-  font-family: "Avenir Next", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
-  font-size: 18px;
-  line-height: 1.35;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  font-size: 16px;
+  line-height: 1.45;
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
 }
 
 * { box-sizing: border-box; }
@@ -56,16 +71,26 @@ html, body, #root { margin: 0; min-height: 100%; }
 html, body { overscroll-behavior-y: contain; }
 body { display: flex; justify-content: center; }
 button, input, textarea, select { font: inherit; color: inherit; }
-button { cursor: pointer; }
+button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button svg { flex: none; vertical-align: middle; }
+button:active:not(:disabled) { filter: brightness(.94); }
+:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  clip-path: inset(50%); overflow: hidden; white-space: nowrap;
+}
 #root {
-  width: min(430px, 100%);
+  width: min(100%, 800px);
+  min-width: 0;
   min-height: 100vh;
   background: var(--bg);
   position: relative;
 }
 
 .screen { min-height: 100vh; display: flex; flex-direction: column; padding: max(20px, env(safe-area-inset-top)) 16px 108px; }
-.screen h1 { font-size: 32px; line-height: 1.1; margin: 8px 0 12px; letter-spacing: -0.03em; }
+.screen h1 { font-size: 26px; line-height: 1.25; margin: 8px 0 12px; letter-spacing: -.02em; }
 .muted { color: var(--muted); margin: 0 0 16px; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 15px; color: var(--muted); }
@@ -81,11 +106,11 @@ button { cursor: pointer; }
 .field input, .field textarea, .textline { font-size: 16px; }
 .primary, .secondary, .name-btn, .row-btn {
   border: 0;
-  border-radius: 16px;
-  min-height: 56px;
+  border-radius: 12px;
+  min-height: 48px;
   padding: 12px 16px;
 }
-.primary { background: var(--accent); color: var(--bg); }
+.primary { background: var(--accent); color: white; font-weight: 600; }
 .secondary, .name-btn, .row-btn { background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
 .dock {
   position: sticky;
@@ -112,13 +137,22 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .instruction-editor h3, .instruction-editor p { margin: 0; }
 
 .public-demo-banner {
-  height: 60px; display: flex; flex-direction: column; justify-content: center;
-  padding: 6px 16px; font-size: 14px; line-height: 21px;
-  background: var(--danger-bg); color: var(--danger); border-bottom: 1px solid var(--danger);
+  height: var(--demo-height); display: flex; align-items: center; justify-content: center;
+  gap: 8px; padding: 0 6px; font-size: 12px; line-height: 1.3;
+  background: var(--demo-bg); color: var(--demo-ink);
+}
+.public-demo-banner strong { font-weight: 600; white-space: nowrap; }
+@media (max-width: 359px) {
+  :root { --demo-height: 42px; }
+  .public-demo-banner { flex-direction: column; gap: 1px; }
 }
 /* 固定定位的撤销条也会插在横幅与主屏之间，不能依赖紧邻兄弟选择器。 */
-.public-demo-banner ~ .screen { min-height: calc(100vh - 60px); }
+.public-demo-banner ~ .screen { min-height: calc(100dvh - var(--demo-height)); }
 .public-demo-banner ~ .today.screen, .public-demo-banner ~ .patient-day {
-  height: calc(100vh - 60px); height: calc(100dvh - 60px);
-  max-height: calc(100vh - 60px); max-height: calc(100dvh - 60px);
+  height: calc(100vh - var(--demo-height)); height: calc(100dvh - var(--demo-height));
+  max-height: calc(100vh - var(--demo-height)); max-height: calc(100dvh - var(--demo-height));
+}
+@media (min-width: 820px) {
+  #root { box-shadow: 0 0 0 1px var(--line), 0 6px 40px #15284108; }
+  #root:has(.body-workspace) { width: min(100%, 1160px); }
 }

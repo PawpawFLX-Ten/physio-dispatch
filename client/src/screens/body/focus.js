@@ -36,7 +36,6 @@ export function placeLabels(anchors, camera, width, height) {
     const y = (1 - point.y) * height / 2
     columns[point.x > 0 ? 1 : 0].push({ element, x, y })
   }
-  const short = window.innerHeight <= 610
   for (const [side, rows] of columns.entries()) {
     if (!rows.length) continue
     const gap = Math.min(34, (height - 50) / Math.max(1, rows.length - 1))
@@ -51,12 +50,13 @@ export function placeLabels(anchors, camera, width, height) {
       const { element, x, y } = row
       const cy = Math.min(bottom, row.center)
       bottom = cy - gap
-      // 给右边的视角按钮和上方「收起人体」留出位置。
-      const right = width - (short && cy > height - 124 ? 118 : cy < 66 ? 108 : 82)
-      const offset = Math.min(80, width * 0.22)
+      // 视角和缩放控件分置画布底部两侧，清单入口在右上角。
+      const edge = cy > height - 135 ? 84 : 32
+      const right = width - (cy < 68 ? (width < 370 ? 101 : 128) : edge)
+      const offset = Math.min(height * 0.21, width * 0.245)
       const cx = side
         ? Math.min(right, Math.max(width / 2 + offset, x + 38))
-        : Math.max(short && cy < 66 ? 98 : 30, Math.min(width / 2 - offset, x - 38))
+        : Math.max(edge, Math.min(width / 2 - offset, x - 38))
       element.style.translate = `${cx - x}px ${cy - y}px`
       element.style.setProperty("--lead-length", `${Math.hypot(x - cx, y - cy)}px`)
       element.style.setProperty("--lead-angle", `${Math.atan2(y - cy, x - cx)}rad`)

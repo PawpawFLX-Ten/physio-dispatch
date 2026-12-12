@@ -50,7 +50,7 @@ export default function App() {
   }, [])
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light"
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#12100d" : "#f3eadf")
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#192436" : "#ffffff")
   }, [dark])
 
   // 同一时刻只允许一个刷新在途：推送连发时合并成一次，期间的新事件结束后再补拉，
@@ -463,7 +463,7 @@ export default function App() {
       </>
     )
   }
-  return <>{demoNotice}{undoBar}<Today key={snap.me?.id} snap={snap} live={live} syncPhase={syncPhase} syncNotice={syncNotice} rememberHint={rememberHint} onRememberDone={() => setRememberHint(null)} onUndoable={handleUndoable} onRefresh={refresh} onSnap={applySnap} onOpen={(id, initial, focusId) => {
+  return <>{demoNotice}<Today key={snap.me?.id} snap={snap} undoBar={undoBar} live={live} syncPhase={syncPhase} syncNotice={syncNotice} rememberHint={rememberHint} onRememberDone={() => setRememberHint(null)} onUndoable={handleUndoable} onRefresh={refresh} onSnap={applySnap} onOpen={(id, initial, focusId) => {
     setEntryId(id)
     setEntryInitial(initial || null)
     setEntryFocusId(focusId || null)

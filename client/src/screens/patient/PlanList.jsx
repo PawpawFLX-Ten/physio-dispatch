@@ -4,9 +4,10 @@ import { targetTitle } from "@shared/catalog.js"
 import { highlightTargets } from "@shared/body-marks.js"
 import { findItemTodayMark, todayListTag } from "@shared/today-marks.js"
 import { sideReminder } from "@shared/workflow.js"
+import { Icon } from "../../components/Icon.jsx"
 import { isEquipmentInUse, isEquipmentItem, itemLine, linkedTargetTitles, originElement, removePast, sameIds, stepsFrom } from "./helpers.js"
 
-export function TreatmentRow({ item, index, current, solo, todayTag, todayNote = "", inspecting, dragging, offsetY, swipeX, onToggle, onAssign, onInspect, onRowPointerDown, onHandlePointerDown }) {
+export function TreatmentRow({ item, index, current, picked, solo, todayTag, todayNote = "", inspecting, dragging, offsetY, swipeX, onToggle, onAssign, onInspect, onOpen, onRowPointerDown, onHandlePointerDown }) {
   const transform = dragging
     ? `translate3d(0, ${offsetY}px, 0)`
     : swipeX
@@ -16,7 +17,7 @@ export function TreatmentRow({ item, index, current, solo, todayTag, todayNote =
   const inUse = isEquipmentInUse(item)
   // 设备没开始就不可直接完成：服务端会拒绝，按钮别给这个假动作。
   const needsStart = equipment && !item.done && !inUse
-  const rowClass = ["patient-row", item.done ? "is-done" : "", current ? "is-current" : "", dragging ? "is-dragging" : "", inUse ? "is-in-use" : ""]
+  const rowClass = ["patient-row", item.done ? "is-done" : "", current ? "is-current" : "", picked ? "body-picked" : "", dragging ? "is-dragging" : "", inUse ? "is-in-use" : ""]
     .filter(Boolean)
     .join(" ")
   // 设备摘要由服务端统一拼接设备/机台/参数；组次型设备也已在摘要里带剂量，避免重复。
@@ -34,10 +35,22 @@ export function TreatmentRow({ item, index, current, solo, todayTag, todayNote =
         style={transform ? { transform } : undefined}
         onPointerDown={onRowPointerDown}
       >
+        <button
+          type="button"
+          className="patient-handle"
+          data-stop=""
+          aria-label={`第 ${index + 1} 项，拖动排序`}
+          title="拖动排序"
+          onPointerDown={onHandlePointerDown}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <span className="patient-index">{index + 1}</span>
+        </button>
         <div className="patient-row-copy">
           <div className="patient-row-title">
-            <span className="patient-index">{current ? "▶" : index + 1}</span>
-            <span className="patient-target">{targetTitle(item.targetId, item.side)}</span>
+            <button className="patient-target" type="button" title="查看和修改参数" onClick={() => onOpen(item.id)}>
+              {targetTitle(item.targetId, item.side)}
+            </button>
             {todayTag ? <span className="patient-today-tag">{todayTag}</span> : null}
           </div>
           {linkedTitles.length ? <p className="patient-row-linked">{`关联 ${linkedTitles.join(" · ")}`}</p> : null}
@@ -66,6 +79,11 @@ export function TreatmentRow({ item, index, current, solo, todayTag, todayNote =
             </button>
           ) : null}
         </div>
+        {picked || item.problem ? (
+          <button className="patient-teach" type="button" data-stop="" onClick={() => onOpen(item.id, true)}>
+            {item.problem ? "反馈" : "带教"}
+          </button>
+        ) : null}
         {!solo ? (
           <button
             type="button"
@@ -75,7 +93,7 @@ export function TreatmentRow({ item, index, current, solo, todayTag, todayNote =
             onPointerDown={(event) => event.stopPropagation()}
             onClick={onAssign}
           >
-            {item.assigneeName || "未派"}
+            <span>{item.assigneeName || "未派"}</span><Icon name="down" size={14} />
           </button>
         ) : null}
         <button
@@ -83,29 +101,20 @@ export function TreatmentRow({ item, index, current, solo, todayTag, todayNote =
           className={item.done ? "patient-done is-done" : "patient-done"}
           data-stop=""
           aria-pressed={item.done}
-          title={needsStart ? "设备要先开始使用" : undefined}
+          title={needsStart ? "设备要先开始使用" : item.done ? "点此取消完成" : "完成"}
           disabled={!item.done && (item.canExecute === false || needsStart)}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={onToggle}
         >
-          {item.done ? "已完成" : needsStart ? "先开始" : "完成"}
-        </button>
-        <button
-          type="button"
-          className="patient-handle"
-          data-stop=""
-          aria-label="拖动排序"
-          onPointerDown={onHandlePointerDown}
-          onContextMenu={(event) => event.preventDefault()}
-        >
-          <span className="patient-grip" />
+          <Icon name="check" size={22} />
+          <span className="sr-only">{item.done ? "已完成" : needsStart ? "先开始" : "完成"}</span>
         </button>
       </div>
     </li>
   )
 }
 
-export function PlanList({ items, currentIndex, solo, todayMarks, inspectId, onToggle, onAssign, onInspect, onOpen, onRemove, onReorder }) {
+export function PlanList({ items, currentIndex, pickedId, solo, todayMarks, inspectId, onToggle, onAssign, onInspect, onOpen, onRemove, onReorder }) {
   const [preview, setPreview] = useState(null)
   const [draggingId, setDraggingId] = useState(null)
   const [dragY, setDragY] = useState(0)
@@ -116,6 +125,7 @@ export function PlanList({ items, currentIndex, solo, todayMarks, inspectId, onT
   const swipeRef = useRef(null)
   const savingRef = useRef(false)
   const liveRef = useRef(true)
+  const listRef = useRef(null)
   const openRef = useRef(onOpen)
   const removeRef = useRef(onRemove)
   const reorderRef = useRef(onReorder)
@@ -124,6 +134,11 @@ export function PlanList({ items, currentIndex, solo, todayMarks, inspectId, onT
   openRef.current = onOpen
   removeRef.current = onRemove
   reorderRef.current = onReorder
+
+  // 点人体后直接把相应的清单行带到眼前，不另加一张重复的项目卡。
+  useEffect(() => {
+    if (pickedId) listRef.current?.querySelector(".body-picked")?.scrollIntoView({ block: "nearest" })
+  }, [pickedId])
 
   useEffect(() => {
     liveRef.current = true
@@ -302,13 +317,14 @@ export function PlanList({ items, currentIndex, solo, todayMarks, inspectId, onT
   }
 
   return (
-    <ol className={draggingId ? "patient-items is-dragging" : "patient-items"}>
+    <ol ref={listRef} className={draggingId ? "patient-items is-dragging" : "patient-items"}>
       {shown.map((item, index) => (
         <TreatmentRow
           key={item.id}
           item={item}
           index={index}
           current={index === currentIndex && !item.done}
+          picked={item.id === pickedId}
           solo={solo}
           todayTag={todayListTag(findItemTodayMark(todayMarks, item))}
           todayNote={findItemTodayMark(todayMarks, item)?.note || ""}
@@ -319,6 +335,7 @@ export function PlanList({ items, currentIndex, solo, todayMarks, inspectId, onT
           onToggle={() => onToggle(item)}
           onAssign={() => onAssign(item)}
           onInspect={onInspect}
+          onOpen={onOpen}
           onRowPointerDown={(event) => startSwipe(event, item.id)}
           onHandlePointerDown={(event) => startDrag(event, item.id)}
         />

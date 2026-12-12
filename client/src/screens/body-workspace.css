@@ -1,73 +1,97 @@
-/* 只让下方的清单滚动。人体的高度以当前可用空间为准（演示横幅、键盘、短屏）。 */
-.body-workspace {
-  --workspace-action: var(--accent);
-  --gutter: 12px;
-}
-[data-theme="dark"] .body-workspace { --workspace-action: #8bd2ca; }
+/* 人体和清单共用一个工作区。手机把当前工具固定在拇指可及处，宽屏左右分栏。 */
+.body-workspace { background: var(--card); }
 .body-workspace .patient-top {
-  padding: max(6px, env(safe-area-inset-top)) var(--gutter) 8px;
-  max-height: 22%;
+  padding: max(6px, env(safe-area-inset-top)) var(--gutter) 6px;
+  max-height: 24%;
   overflow-y: auto;
   overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
 }
 .patient-title-line {
   display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto auto;
   align-items: center;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 6px;
+  margin-inline: -12px -10px;
+}
+.patient-title-line button, .body-toolbar, .chief-prompt,
+.body-batch-heading, .body-batch-commit, .spot-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
-.patient-title-line .back {
-  padding: 0 4px;
-  color: var(--workspace-action);
-  font-size: 16px;
-  font-weight: 700;
+.patient-title-line button {
+  border: 0;
+  background: none;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+  justify-content: center;
+  flex: none;
 }
-.patient-title-line h1 { font-size: 23px; }
-.patient-title-line .patient-conditions { font-size: 14px; margin: 2px 0 0; }
-.patient-progress {
-  padding: 6px 9px;
-  color: var(--workspace-action);
-  background: var(--accent-bg);
-  border-radius: 10px;
-  font-weight: 700;
+.patient-title-line .back { min-width: 44px; min-height: 44px; padding: 0; }
+.patient-title-line .patient-more { grid-column: 4; grid-row: 1; }
+.patient-title-line h1 { font-size: 21px; line-height: 1.3; }
+.patient-title-line .patient-conditions {
+  grid-column: 2 / -1;
+  grid-row: 2;
   font-size: 14px;
-  font-variant-numeric: tabular-nums;
+  margin: -5px 12px 2px 0;
+  color: var(--muted);
+}
+.patient-title-line .body-chief {
+  color: var(--ink-2);
+  gap: 5px;
+  font-size: 15px;
+  opacity: 1;
+}
+.body-chief::before {
+  content: "";
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: #ec8a2b;
 }
 .body-workspace .patient-stage:not(.is-tucked) {
-  flex: 0 1 55%;
-  min-height: 128px;
-  margin: 0 8px;
-  border-radius: 20px;
+  flex: 1 1 0;
+  min-height: 168px;
+  background: var(--model-bg);
 }
-.body-workspace .patient-stage-tucked { padding: 2px var(--gutter); }
-.body-workspace .patient-stage-tucked .secondary { min-height: 44px; width: auto; font-size: 16px; }
-.body-workspace .patient-stage-tuck,
-.body-workspace .body-stage-actions button {
-  padding: 0 10px;
-  min-height: 44px;
-  background: var(--card-veil);
-  box-shadow: inset 0 0 0 1px var(--line);
-  border-radius: 13px;
-  color: var(--ink-list);
-  font-size: 15px;
-  font-weight: 600;
-}
-.body-workspace .body-stage-actions {
-  flex-direction: column;
-  right: 8px;
-  bottom: 24px;
+.body-workspace .patient-stage .body-stage-view { bottom: 16px; }
+.body-workspace .patient-stage-tuck {
+  top: 12px; right: 12px;
+  display: flex;
+  align-items: center;
   gap: 6px;
-  max-height: calc(100% - 84px);
-  align-content: flex-end;
-  flex-wrap: wrap-reverse;
+  padding: 0 12px;
+  background: var(--card-veil);
+  color: var(--ink-2);
+  border-radius: 12px;
+  box-shadow: 0 2px 8px #162c4f12;
+  font-size: 14px;
+  font-weight: 500;
 }
-.body-workspace .body-stage-credit { top: auto; bottom: 4px; font-size: 10px; color: var(--muted); }
+.body-workspace .patient-stage-tucked {
+  background: var(--card-2);
+  padding: 6px var(--gutter);
+  font-size: 15px;
+}
+.patient-stage-tucked button.secondary { min-height: 44px; padding: 6px 12px; width: auto; color: var(--action); }
+.body-workspace .body-stage-actions { left: 14px; right: 14px; bottom: 28px; }
+.body-workspace .body-view-group { flex-direction: column; }
+.body-workspace .body-view-group button + button { position: relative; }
+.body-workspace .body-view-group:last-child button + button::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 10px; right: 10px;
+  border-top: 1px solid var(--line);
+}
+.body-workspace .body-stage-credit { top: auto; bottom: 5px; font-size: 10px; }
 .body-workspace .body-stage-hint {
   top: 12px;
   right: auto;
-  max-width: 7em;
-  font-size: 15px;
-  font-weight: 700;
+  max-width: 6em;
+  font-size: 14px;
   text-align: left;
 }
 .body-workspace .body-stage-label {
@@ -77,7 +101,7 @@
   line-height: 21px;
   text-align: center;
   font-size: 15px;
-  --lead-color: #235a9c;
+  --lead-color: #235bc7;
 }
 .body-workspace .body-stage-label::after {
   content: "";
@@ -95,179 +119,177 @@
 .body-workspace .body-stage-label.is-review { --lead-color: #ab3226; }
 .body-workspace .body-stage-label:not(.is-review, .is-selected, .is-done, .has-pain) {
   color: white;
-  background: #235a9c;
+  background: var(--lead-color);
   box-shadow: 0 0 0 2px white;
 }
 .body-workspace .body-stage-label.is-done { color: var(--ink-list); }
-.body-workspace .body-stage-label:is(.is-selected, .is-review) .body-pain-num { color: white; }
-.body-workspace .body-stage-label.is-done::before { content: "✓ "; }
-.body-toolbar {
-  flex: none;
+.body-workspace .body-stage-label:is(.is-selected, .is-review),
+.body-stage-label:is(.is-selected, .is-review) .body-pain-num { color: white; }
+.body-stage-label.is-done::before { content: "✓ "; }
+
+.patient-panel {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px var(--gutter);
-}
-.body-toolbar .patient-mode-switch {
-  flex: 1;
-  display: flex;
-  gap: 0;
-  margin: 0;
-  padding: 3px;
-  border-radius: 14px;
-}
-.body-toolbar .patient-mode-btn,
-.body-toolbar .body-chief {
+  flex-direction: column;
+  min-height: 0;
   min-width: 0;
-  min-height: 44px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 11px;
-  font-weight: 700;
-  font-size: 16px;
+  background: var(--card);
 }
-.body-toolbar .patient-mode-btn { flex: 1; color: var(--muted); }
-.body-toolbar .is-on { color: white; }
-.body-toolbar .body-chief { color: var(--ink); background: none; font-size: 15px; }
-.body-toolbar .body-chief::before {
-  content: "";
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  margin-right: 5px;
-  border-radius: 50%;
-  background: #d1782d;
-}
+.body-toolbar { flex: none; border-bottom: 1px solid var(--line); }
+.body-toolbar .patient-mode-switch { flex: 1; display: flex; }
+.body-toolbar .patient-mode-btn { min-width: 0; flex: 1; }
 .body-workspace .patient-lower {
-  flex: 1 0 180px;
-  min-height: 100px;
-  padding-bottom: 8px;
+  height: 152px;
+  min-height: 0;
+  position: relative;
+  scrollbar-width: thin;
 }
-.body-workspace.is-mapping .patient-lower {
-  flex-basis: 252px;
-  padding-bottom: calc(10px + env(safe-area-inset-bottom));
-}
+.body-workspace.is-choosing .patient-lower { height: calc(164px + env(safe-area-inset-bottom)); }
+.body-workspace.is-mapping .patient-lower { height: calc(248px + env(safe-area-inset-bottom)); }
+.body-workspace.is-mapping .patient-lower:has(.body-batch-note) { height: calc(290px + env(safe-area-inset-bottom)); }
+.body-workspace .patient-lower:has(.patient-hint.is-mode) { height: auto; min-height: 56px; }
 .body-workspace .patient-lower > * { flex: none; }
-.body-workspace .today-last-action {
-  position: static;
-  z-index: auto;
-  flex: none;
-  flex-wrap: nowrap;
-  transform: none;
-  max-width: none;
-  box-shadow: none;
-  margin-inline: var(--gutter);
-  max-height: 14%;
-  overflow: auto;
-  overflow-wrap: anywhere;
-  padding: 0 8px;
+.patient-stage.is-tucked + .patient-panel { flex: 1; }
+.patient-stage.is-tucked + .patient-panel .patient-lower { height: auto; }
+.patient-panel .patient-hint, .patient-panel .patient-notice {
+  margin: 12px var(--gutter);
+  font-size: 15px;
+  text-align: left;
 }
-.body-workspace .today-remember-actions { flex: none; }
-.body-workspace .patient-actions {
+.patient-panel .patient-hint { color: var(--muted); }
+.body-workspace :is(.patient-notice.is-ok, .today-gear) { color: var(--action); }
+.patient-panel .patient-actions {
   flex: none;
   display: flex;
   flex-direction: row;
+  gap: 12px;
   margin: 0;
-  gap: 6px;
-  padding: 7px var(--gutter) calc(8px + env(safe-area-inset-bottom));
-  background: var(--bg);
+  padding: 10px var(--gutter) calc(12px + env(safe-area-inset-bottom));
+  background: var(--card);
   border-top: 1px solid var(--line);
 }
-.body-workspace .patient-actions > button {
-  flex: 1;
-  min-height: 46px;
-  font-size: 16px;
-  font-weight: 700;
-  padding: 6px;
-  border-radius: 12px;
-}
-.body-workspace button.primary, .body-workspace button.patient-choice.is-on,
-.body-workspace button.patient-done:not(.is-done), .body-workspace button.patient-chip.is-on { color: white; }
-.body-workspace .patient-hint, .body-workspace .patient-notice {
-  margin: 4px var(--gutter) 8px;
-  font-size: 16px;
-}
-.body-workspace .patient-hint { color: var(--muted); }
-.body-workspace :is(.patient-notice.is-ok, .today-gear) { color: var(--workspace-action); }
-.body-workspace .patient-items { padding-inline: var(--gutter); }
-.body-workspace .patient-pairings { margin: 6px var(--gutter) 0; }
-.body-workspace .patient-pairing-content, .body-workspace .patient-pairing-content .pairing-chips {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 6px;
-}
-.body-workspace .patient-pairing-content { overflow-x: auto; }
-.body-workspace .patient-pairing-content button { margin: 0; flex: none; }
-.body-workspace .body-today { align-self: center; font-size: 15px; }
-.body-picked {
-  display: grid;
-  gap: 6px;
-  padding: 10px;
-  margin: 0 var(--gutter) 4px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-}
-.body-picked > div, .body-batch-heading, .body-batch-commit, .spot-controls {
+.patient-panel .patient-actions > button:is(.primary, .secondary) {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
+  flex: 1;
   gap: 6px;
-}
-.body-picked span { font-size: 15px; color: var(--muted); text-align: right; overflow-wrap: anywhere; }
-.body-picked strong { font-size: 18px; flex: none; }
-.body-picked button, .chief-shortcuts button, .body-batch-heading button, .body-batch button:not(.primary) {
-  min-height: 44px;
-  min-width: 0;
-  padding: 4px 8px;
-  font-size: 16px;
+  padding: 6px;
+  min-height: 48px;
+  font-size: 17px;
   font-weight: 600;
-  color: var(--workspace-action);
-  background: var(--accent-bg);
-  border: 0;
-  border-radius: 11px;
-  overflow-wrap: anywhere;
+  border-radius: 12px;
 }
-.body-picked button { flex: 1 1 auto; }
-.body-picked .body-remove { color: var(--danger); background: var(--card-2); }
+.patient-panel .patient-actions > button.secondary {
+  flex: .65;
+  color: var(--action);
+  background: var(--accent-bg);
+  box-shadow: none;
+}
+.body-workspace button.primary, .body-workspace button.patient-chip.is-on { color: white; }
+.patient-panel .patient-undo { margin: 4px var(--gutter); padding: 6px 12px; }
+.patient-panel .patient-undo-btn { color: var(--ink); }
+.patient-panel .patient-pairings { margin: 0 var(--gutter); border: 0; border-radius: 0; background: none; }
+.patient-panel .patient-pairings summary { font-size: 15px; font-weight: 500; color: var(--muted); padding-inline: 0; }
+.patient-panel .patient-pairing-content, .patient-panel .pairing-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding-inline: 0;
+}
+.patient-panel .patient-pairing-content { overflow-x: auto; }
+.patient-panel .patient-pairing-content button { margin: 0; flex: none; }
+.chief-prompt { min-height: 50px; margin: 0 var(--gutter); font-size: 17px; }
+.chief-prompt strong { margin-right: auto; }
+.chief-prompt button { flex: none; font-size: 15px; font-weight: 500; }
+.chief-prompt button svg { margin-right: 3px; }
 .chief-shortcuts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  margin: 4px var(--gutter);
+  gap: 8px;
+  padding: 0 var(--gutter) 12px;
 }
+.chief-shortcuts button, .body-batch-heading button, .body-batch button:not(.primary) {
+  min-height: 44px;
+  min-width: 0;
+  padding: 4px 8px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: var(--card-2);
+  border: 0;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+
+/* 多选：先选部位，再出现本批参数。不让整张清单挤占确认区。 */
 .body-batch, .assessment-map {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  padding: 0 var(--gutter);
+  padding: 2px var(--gutter) calc(10px + env(safe-area-inset-bottom));
 }
-.body-batch p, .assessment-map p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.5; }
+.body-batch p, .assessment-map p { margin: 0; color: var(--muted); font-size: 15px; }
+.body-batch p.body-batch-note { font-size: 14px; }
 .body-batch-heading { font-size: 16px; }
 .body-batch-heading strong, .body-batch-heading button { flex: none; white-space: nowrap; }
-.body-batch-heading button { background: transparent; }
+.body-batch .body-batch-heading button, .assessment-map .body-batch-heading button {
+  background: transparent;
+  color: var(--action);
+  padding-inline: 0;
+}
 .body-batch-heading select { max-width: 10em; }
-.body-batch-picks { display: flex; gap: 6px; overflow-x: auto; }
-.body-batch-picks button { flex: none; white-space: nowrap; }
-.body-batch-fields { display: grid; grid-template-columns: 1fr 1.28fr 1fr; gap: 6px; }
+.body-batch-picks { display: flex; gap: 8px; overflow-x: auto; }
+.body-batch-picks button:not(.primary) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  white-space: nowrap;
+  background: var(--accent-bg);
+  color: var(--action);
+  padding-inline: 12px;
+}
+.body-batch-fields { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 8px; }
 .body-batch-fields label { font-size: 14px; min-width: 0; color: var(--muted); }
-.body-workspace select, .body-batch-fields input {
+.patient-panel select, .body-batch-fields input, .spot-controls select {
   width: 100%;
   min-width: 0;
-  padding: 6px 8px;
+  padding: 6px 10px;
   min-height: 44px;
-  background: var(--card);
-  border-radius: 11px;
-  border: 1px solid var(--line);
+  background: var(--card-2);
+  border-radius: 10px;
+  border: 0;
   color: var(--ink);
   font-size: 16px;
 }
+.patient-panel select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M3 5l4 4 4-4' fill='none' stroke='%2378879b' stroke-linecap='round' stroke-width='1.6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  padding-right: 23px;
+}
+.patient-panel .body-batch-heading select {
+  width: 7em;
+  background-color: transparent;
+  color: var(--action);
+  font-size: 15px;
+}
 .body-batch-fields :is(input, select) { margin-top: 3px; }
+.body-batch-fields input { appearance: textfield; }
+.body-batch-fields input::-webkit-inner-spin-button { appearance: none; }
 .body-batch-commit > * { flex: 1 1 0; }
-.body-batch-commit button.primary { min-height: 48px; border-radius: 12px; font-weight: 700; }
-.body-batch-existing { display: grid; gap: 6px; margin-top: 6px; }
-.body-batch-existing button[aria-pressed] { background: var(--card); color: var(--ink); text-align: left; }
-.body-batch-existing button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-bg); }
+.body-batch-commit {
+  position: sticky;
+  bottom: calc(8px + env(safe-area-inset-bottom));
+  background: var(--card);
+  box-shadow: 0 -6px var(--card);
+}
+.body-batch-commit select { font-weight: 500; }
+.body-batch-commit button.primary { min-height: 48px; border-radius: 12px; padding: 8px; font-weight: 600; }
+.body-batch-existing { display: grid; gap: 6px; }
+.body-batch-existing button[aria-pressed] { text-align: left; }
+.body-batch-existing button[aria-pressed="true"] { background: var(--accent-bg); color: var(--action); }
 .spot-text { display: grid; gap: 4px; overflow-wrap: anywhere; font-size: 16px; text-align: left; white-space: pre-wrap; }
 .spot-history { margin-bottom: 10px; font-size: 15px; color: var(--muted); }
 .spot-history > div { margin-block: 8px; }
@@ -279,28 +301,45 @@
 .spot-controls .patient-stepper { grid-template-columns: 44px 1fr 44px; gap: 4px; }
 .spot-controls .patient-stepper button { min-height: 44px; font-size: 21px; }
 .spot-controls .patient-stepper span { font-size: 16px; }
+
 @media (max-width: 360px) {
-  .body-workspace { --gutter: 8px; }
-  .body-toolbar .patient-mode-btn, .body-toolbar .body-chief { font-size: 14px; padding-inline: 3px; }
-  .body-picked button { padding: 4px; font-size: 15px; }
-  .body-picked strong { font-size: 16px; }
-  .body-workspace select { padding-inline: 4px; }
+  .body-workspace { --gutter: 12px; }
+  .body-workspace .patient-stage-tuck { right: 8px; padding: 0 8px; gap: 3px; font-size: 13px; }
+  .body-workspace .body-stage-actions { left: 10px; right: 10px; }
+  .body-batch-fields, .body-batch-heading { gap: 5px; }
+  .body-batch-heading strong, .body-batch .body-batch-heading button { font-size: 14px; }
+  .patient-panel select { padding-left: 6px; padding-right: 17px; background-position: right 3px center; }
 }
-@media (max-height: 610px) {
-  .body-workspace .patient-lower { flex-basis: 104px; }
-  .body-workspace.is-mapping .patient-lower { flex-basis: 146px; }
-  .body-workspace.is-mapping .patient-lower:has(.body-batch) { flex-basis: 232px; }
-  .body-batch { gap: 4px; }
-  .body-workspace .patient-top { padding-block: 0; }
-  .body-workspace .body-stage-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; bottom: 16px; max-height: none; }
-  .body-workspace .body-stage-actions button { min-width: 40px; padding-inline: 4px; font-size: 14px; }
-  .body-workspace .patient-stage-tuck { left: 6px; right: auto; }
-  .body-workspace .body-stage-hint { top: auto; bottom: 20px; }
+@media (max-height: 700px) {
+  .patient-panel .patient-lower { height: 94px; }
+  .body-workspace .patient-top { padding-block: env(safe-area-inset-top) 2px; }
+  .body-workspace.is-mapping .patient-lower { height: calc(234px + env(safe-area-inset-bottom)); }
+  .body-workspace.is-mapping .patient-lower:has(.body-batch-note) { height: calc(280px + env(safe-area-inset-bottom)); }
+  .body-batch { gap: 5px; }
+  .body-workspace .patient-stage:not(.is-tucked) { min-height: 122px; }
+  .body-workspace .patient-stage.is-inspecting:not(.is-tucked) { min-height: 168px; }
+  .patient-panel .patient-actions { padding-block: 6px calc(6px + env(safe-area-inset-bottom)); }
 }
-@media (max-height: 460px) {
+@media (max-height: 510px) {
   .body-workspace { overflow-y: auto; }
   .body-workspace .patient-top { max-height: none; }
-  .body-workspace .patient-stage:not(.is-tucked) { flex: none; height: 170px; }
-  .body-workspace .patient-lower, .body-workspace.is-mapping .patient-lower:has(.body-batch) { overflow: visible; flex: none; }
-  .body-workspace .patient-actions { position: static; }
+  .body-workspace .patient-stage:not(.is-tucked) { flex: none; height: 180px; }
+  .body-workspace .patient-panel, .body-workspace .patient-panel .patient-lower { height: auto; flex: none; overflow: visible; }
+  .body-workspace.is-mapping .patient-panel .patient-lower { height: auto; }
+}
+@media (min-width: 820px) and (min-height: 511px) {
+  .body-workspace:not(:has(.is-tucked)) {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) clamp(390px, 43%, 510px);
+  }
+  .body-workspace .patient-top { grid-column: 1 / -1; max-height: 22dvh; padding-block: 12px; }
+  .body-workspace .patient-panel .patient-lower, .body-workspace.is-mapping .patient-panel .patient-lower { height: auto; }
+  .body-workspace .patient-stage:not(.is-tucked) { height: 100%; }
+  .body-workspace .body-toolbar, .chief-prompt { min-height: 60px; }
+  .body-workspace .patient-mode-btn { min-height: 60px; }
+  .body-workspace .body-batch { gap: 18px; padding-top: 12px; }
+  .body-workspace .body-batch-picks { flex-wrap: wrap; }
+  .patient-panel .patient-pairing-content, .patient-panel .pairing-chips { flex-wrap: wrap; }
+  .patient-panel .patient-actions { padding-block: 18px; }
 }

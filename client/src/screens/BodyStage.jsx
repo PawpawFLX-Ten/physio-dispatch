@@ -16,6 +16,7 @@ import { hasSides, targetById } from "@shared/catalog.js"
 import { BODY_CAMERA, BODY_FILES, OCCLUDED_TARGETS } from "@shared/body-map.js"
 import { BODY_BYTES } from "@shared/body-assets.js"
 import { VIEW_NEAR, VIEW_FAR } from "@shared/body-notes.js"
+import { Icon } from "../components/Icon.jsx"
 import { drawAnnotation, focusPose, placeLabels } from "./body/focus.js"
 import { chooseBodyHit } from "@shared/body-pick.js"
 import {
@@ -61,6 +62,7 @@ export function BodyStage({
   const yawRef = useRef(null)
   const zoomRef = useRef(null)
   const [phase, setPhase] = useState("loading")
+  const [facing, setFacing] = useState("front")
   const [progress, setProgress] = useState(0)
   const [download, setDownload] = useState(downloadSnapshot)
   // 加载失败后整段初始化重来一遍的计数器（挂进大 effect 的依赖）。
@@ -251,6 +253,8 @@ export function BodyStage({
       camera.lookAt(0, BODY_CAMERA.lookY, 0)
 
       const size = new Vector2()
+      // setSize 会清空 WebGL 缓冲。等到实际绘制时一起改尺寸，避免切换工具时闪空一帧。
+      let needsResize = true
       // 一帧内的标记、旋转、缩放和尺寸变化合并绘制；静止时不再申请下一帧。
       function invalidate() {
         if (stopped || frameId !== null) return
@@ -258,6 +262,11 @@ export function BodyStage({
           frameId = null
           if (stopped) return
           try {
+            if (needsResize) {
+              renderer.setSize(size.x, size.y, false)
+              labelRenderer.setSize(size.x, size.y)
+              needsResize = false
+            }
             renderer.render(scene, camera)
             labelRenderer.render(scene, camera)
             if (!modelInstance) return
@@ -269,17 +278,9 @@ export function BodyStage({
         })
       }
 
-      renderer = new WebGLRenderer({ antialias: true, alpha: false })
+      // 背景留给 CSS，画布和加载态共用同一套深浅色。
+      renderer = new WebGLRenderer({ antialias: true, alpha: true })
       if (!renderer.getContext()) throw new Error("webgl")
-      // 背景清色跟随深浅主题：CSS 变量进不了 WebGL，在这里换；主题变化时重画一帧。
-      const applyTheme = () => {
-        renderer.setClearColor(document.documentElement.dataset.theme === "dark" ? 0x1a1713 : 0xf3eadf, 1)
-        invalidate()
-      }
-      applyTheme()
-      const themeObserver = new MutationObserver(applyTheme)
-      themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] })
-      unlisten.push(() => themeObserver.disconnect())
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
       renderer.domElement.style.display = "block"
       renderer.domElement.style.width = "100%"
@@ -294,11 +295,11 @@ export function BodyStage({
       })
       view.append(renderer.domElement, labelRenderer.domElement)
 
-      scene.add(new HemisphereLight(0xfff7ef, 0xc8b19a, 0.85))
-      const sun = new DirectionalLight(0xffffff, 1.25)
+      scene.add(new HemisphereLight(0xffffff, 0xcbd5e5, 1.05))
+      const sun = new DirectionalLight(0xffffff, 1.55)
       sun.position.set(0.6, 1.6, 1.3)
       scene.add(sun)
-      const fill = new DirectionalLight(0xffe4cc, 0.45)
+      const fill = new DirectionalLight(0xe4edff, 0.75)
       fill.position.set(-0.9, 0.4, -0.8)
       scene.add(fill)
 
@@ -306,8 +307,14 @@ export function BodyStage({
       scene.add(figure)
       let camZ = BODY_CAMERA.z
       let focusCenter = null
+      let lastFacing
       function updatePose(yaw) {
         figure.rotation.y = Math.atan2(Math.sin(yaw), Math.cos(yaw))
+        const nextFacing = Math.cos(yaw) > .95 ? "front" : Math.cos(yaw) < -.95 ? "back" : ""
+        if (nextFacing !== lastFacing) {
+          lastFacing = nextFacing
+          setFacing(nextFacing)
+        }
         if (focusCenter) {
           camera.position.copy(focusCenter).applyQuaternion(figure.quaternion)
           camera.position.z += camZ
@@ -321,7 +328,8 @@ export function BodyStage({
       }
       yawRef.current = updatePose
       resetRef.current = () => {
-        if (!propsRef.current.readOnly || !modelInstance) return
+        if (!propsRef.current.readOnly) return updatePose(0)
+        if (!modelInstance) return
         const pose = focusPose(modelInstance.labelAnchors, propsRef.current)
         focusCenter = pose.center
         camZ = pose.distance
@@ -531,11 +539,11 @@ export function BodyStage({
         const width = view.clientWidth
         const height = view.clientHeight
         if (width < 2 || height < 2 || !renderer || !labelRenderer) return
+        if (size.x === width && size.y === height) return
         size.set(width, height)
         camera.aspect = width / height
         camera.updateProjectionMatrix()
-        renderer.setSize(width, height, false)
-        labelRenderer.setSize(width, height)
+        needsResize = true
         invalidate()
       }
 
@@ -593,11 +601,15 @@ export function BodyStage({
       {reselecting && phase === "ready" ? <p className="body-stage-hint">再点一个地方，改要治的位置</p> : null}
       {phase === "ready" ? (
         <div className="body-stage-actions">
-          <button type="button" onClick={() => yawRef.current?.(0)}>正面</button>
-          <button type="button" onClick={() => yawRef.current?.(Math.PI)}>背面</button>
-          <button type="button" onClick={() => zoomRef.current?.(-0.35)}>靠近</button>
-          <button type="button" onClick={() => zoomRef.current?.(0.35)}>远离</button>
-          {readOnly ? <button type="button" onClick={() => resetRef.current?.()}>复位</button> : null}
+          <div className="body-view-group">
+            <button type="button" aria-pressed={facing === "front"} onClick={() => yawRef.current?.(0)}>正面</button>
+            <button type="button" aria-pressed={facing === "back"} onClick={() => yawRef.current?.(Math.PI)}>背面</button>
+          </div>
+          {readOnly ? <button type="button" onClick={() => resetRef.current?.()}><Icon name="reset" size={17} /> 复位</button> : null}
+          <div className="body-view-group">
+            <button type="button" title="靠近" aria-label="靠近" onClick={() => zoomRef.current?.(-0.35)}><Icon name="add" /></button>
+            <button type="button" title="远离" aria-label="远离" onClick={() => zoomRef.current?.(0.35)}><Icon name="minus" /></button>
+          </div>
         </div>
       ) : null}
       {phase === "ready" ? (

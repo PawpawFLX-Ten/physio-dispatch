@@ -1,5 +1,6 @@
 import { useRef, useState } from "react"
 import { api } from "../api.js"
+import { Icon } from "../components/Icon.jsx"
 import "./gate.css"
 
 export function Gate({ snap, onChange }) {
@@ -26,6 +27,7 @@ export function Gate({ snap, onChange }) {
     return (
       <main className="screen gate">
         <h1>今天你是谁</h1>
+        <p className="muted">选择自己的名字，这台设备会记住你的选择。</p>
         <div className="gate-names">
           {staff.map((person) => (
             <button
@@ -34,33 +36,35 @@ export function Gate({ snap, onChange }) {
               className="name-btn"
               onClick={() => run(() => api.claim({ staffId: person.id }))}
             >
-              {person.name}
+              <span>{person.name}</span><Icon name="next" size={17} />
             </button>
           ))}
         </div>
-        <form
-          className="stack gate-form"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault()
-            run(() => api.claim({ staffName }))
-          }}
-        >
-          <div className="gate-spacer" />
-          <label className="field">
-            新名字
-            <input
-              value={staffName}
-              autoComplete="off"
-              enterKeyHint="done"
-              onChange={(event) => setStaffName(event.target.value)}
-            />
-          </label>
-          <div className="dock">
-            <p className="error">{error}</p>
-            <button className="primary" type="submit">添加并进入</button>
-          </div>
-        </form>
+        <details className="gate-new">
+          <summary>名单里没有我</summary>
+          <form
+            className="stack gate-form"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault()
+              run(() => api.claim({ staffName }))
+            }}
+          >
+            <label className="field">
+              新名字
+              <input
+                value={staffName}
+                autoComplete="off"
+                enterKeyHint="done"
+                onChange={(event) => setStaffName(event.target.value)}
+              />
+            </label>
+            <div className="dock">
+              <button className="primary" type="submit">添加并进入</button>
+            </div>
+          </form>
+        </details>
+        {error ? <p className="error" role="alert">{error}</p> : null}
       </main>
     )
   }
@@ -86,9 +90,8 @@ export function Gate({ snap, onChange }) {
             onChange={(event) => setStaffName(event.target.value)}
           />
         </label>
-        <div className="gate-spacer" />
         <div className="dock">
-          <p className="error">{error}</p>
+          {error ? <p className="error" role="alert">{error}</p> : null}
           <button className="primary" type="submit">进入治疗室</button>
         </div>
       </form>

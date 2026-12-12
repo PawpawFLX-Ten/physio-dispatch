@@ -216,13 +216,14 @@ try {
   // 要当第二个名字：设置 → 我是谁 → 新名字。
   await clickButton(aide.page, "设置")
   await waitText(aide.page, ["我是谁"])
+  await aide.page.locator(".settings-identity summary").click()
   await fill(aide.page, "新名字", "小李")
   await clickButton(aide.page, "加名字并切换")
   await waitText(aide.page, ["今日单", "小李"])
   console.log("1b 单人免选身份直接进；加第二个名字走设置：通过")
 
   await clickButton(doctor.page, "安排")
-  await waitText(doctor.page, ["搜病人或输新名字"])
+  await waitText(doctor.page, ["安排患者"])
   await fillAria(doctor.page, "搜病人或输入新病人姓名", "王阿姨")
   await clickButton(doctor.page, "新建：王阿姨")
   await fill(doctor.page, "病症名称", "右膝疼痛")
@@ -360,7 +361,7 @@ try {
   await waitText(aide.page, ["今日单", "王阿姨"])
   // 助手首次进入的是执行队列，拖动排序要从全部患者进入。
   await aide.page.getByRole("tab", { name: /我的任务/, selected: true }).waitFor()
-  await aide.page.getByRole("tab", { name: "全部", exact: true }).click()
+  await aide.page.getByRole("tab", { name: "全部患者", exact: true }).click()
   await clickButton(aide.page, "王阿姨")
   await waitText(aide.page, ["腘绳肌", "比目鱼肌"])
   await run(aide.page, `
@@ -510,13 +511,19 @@ try {
   await fill(soloDoctor.page, "我的名字", "独立医生")
   await clickButton(soloDoctor.page, "进入治疗室")
   await waitText(soloDoctor.page, ["今日单", "独立医生"])
+  const shots = fs.mkdtempSync(path.join(os.tmpdir(), "clinic-body-views-"))
+  const screenshot = (page, name) => shot(page, path.join(shots, `${name}.png`))
+  await screenshot(soloDoctor.page, "home-empty")
   // 加个病人和一项：单人时派工界面收起，项目自动记在唯一的人名下。
   await run(soloDoctor.page, `localStorage.setItem("physio-model-tucked", "1")`)
   await clickButton(soloDoctor.page, "安排")
-  await waitText(soloDoctor.page, ["搜病人或输新名字"])
+  await waitText(soloDoctor.page, ["安排患者"])
   await fillAria(soloDoctor.page, "搜病人或输入新病人姓名", "赵阿姨")
+  await screenshot(soloDoctor.page, "arrange-create")
   await soloDoctor.page.getByRole("button", { name: "直接点人体" }).click()
   await waitText(soloDoctor.page, ["赵阿姨", "先点要治的地方"])
+  await waitReady(soloDoctor.page)
+  await screenshot(soloDoctor.page, "body-empty")
   await clickButton(soloDoctor.page, "加项")
   await run(soloDoctor.page, `
     const input = document.querySelector(".patient-quick-input")
@@ -528,8 +535,8 @@ try {
   await clickButton(soloDoctor.page, "加 1 项")
   await waitText(soloDoctor.page, ["松解", "8 分钟"])
   await soloDoctor.page.locator(".patient-sheet").getByRole("button", { name: "收起", exact: true }).click()
-  // 收起人体：清单占回整个下半屏，横幅仍显示要治哪里；展开即回。
-  await clickButton(soloDoctor.page, "收起人体")
+  // 收起人体：清单占满工作区，主诉仍保留在标题栏；展开即回。
+  await soloDoctor.page.getByRole("button", { name: /收起人体，展开清单/ }).click()
   if (!(await run(soloDoctor.page, `return Boolean(document.querySelector(".patient-stage-tucked"))`))) {
     throw new Error("收起人体后没有出现横幅")
   }
@@ -570,8 +577,6 @@ try {
   soloDoctor.ctx.setDefaultTimeout(10000)
   const button = (root, name) => root.getByRole("button", { name, exact: true })
   const entryNow = () => Object.values(JSON.parse(fs.readFileSync(path.join(soloDir, "clinic.json"))).days)[0].entries[0]
-  const shots = fs.mkdtempSync(path.join(os.tmpdir(), "clinic-body-views-"))
-  const screenshot = (page, name) => shot(page, path.join(shots, `${name}.png`))
   const modal = (page) => page.locator(".execution-teaching")
   async function markModel(page, arrow = false) {
     const model = modal(page)
@@ -589,7 +594,9 @@ try {
   await button(doc, "添加实习生").click()
   await doc.getByLabel("实习生或治疗师姓名").fill("小周")
   await button(doc, "添加到名单").click()
-  await doc.locator(".team-load").filter({ hasText: "小周" }).waitFor()
+  await doc.locator(".team-load").filter({ hasText: "2 人" }).click()
+  await doc.locator(".team-overview").getByText("小周", { exact: true }).waitFor()
+  await doc.getByRole("tab", { name: "全部患者", exact: true }).click()
   if (await doc.locator(".today-home-name").innerText() !== "独立医生") throw new Error("添加实习生切换了本机身份")
   await intern.goto(`${soloBase}/?device=intern`)
   await button(intern, "小周").click()
@@ -735,7 +742,7 @@ try {
   await doctor.page.goto(`${BASE}/?device=1`, { waitUntil: "load" })
   await waitText(doctor.page, ["今日单"])
   await clickButton(doctor.page, "安排")
-  await waitText(doctor.page, ["搜病人或输新名字"])
+  await waitText(doctor.page, ["安排患者"])
   await fillAria(doctor.page, "搜病人或输入新病人姓名", "返回测试")
   await clickButton(doctor.page, "新建：返回测试")
   await fill(doctor.page, "病症名称", "左膝")

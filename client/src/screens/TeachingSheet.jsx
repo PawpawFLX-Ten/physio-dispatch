@@ -5,6 +5,7 @@ import { bodyViewOf } from "@shared/body-notes.js"
 import { sideReminder } from "@shared/workflow.js"
 import { useBackLayer } from "../back-layer.js"
 import { AccessibleSheet } from "../components/AccessibleSheet.jsx"
+import { Icon } from "../components/Icon.jsx"
 import { ErrorBoundary } from "../ErrorBoundary.jsx"
 
 function demoLink(value) {
@@ -105,13 +106,15 @@ function LocationView({ task, view, onSave, feedback, onClose, pending }) {
   )
 }
 
-function TeachingTool({ title, children, disabled }) {
+function TeachingTool({ title, icon, children, disabled }) {
   const [open, setOpen] = useState(false)
   const close = () => setOpen(false)
   useBackLayer(open, close)
   return (
     <>
-      <button type="button" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>{title}</button>
+      <button type="button" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+        {icon ? <Icon name={icon} size={18} /> : null}{title}
+      </button>
       {open ? (
         <AccessibleSheet
           portal
@@ -121,7 +124,7 @@ function TeachingTool({ title, children, disabled }) {
           className="sheet execution-teaching"
           handleClassName="sheet-handle"
         >
-          <button type="button" className="today-gear execution-close" onClick={close}>关闭</button>
+          <button type="button" className="today-gear execution-close" onClick={close}><Icon name="close" /><span className="sr-only">关闭</span></button>
           <div className="execution-lesson">{typeof children === "function" ? children(close) : children}</div>
         </AccessibleSheet>
       ) : null}
@@ -134,7 +137,7 @@ export function LocationTool({ title, task, view, onSave, feedback = false, pend
   if (!target || (onSave && hasSides(target) && !task.side)) return null
   const initial = bodyViewOf(view, task)
   return (
-    <TeachingTool title={title} disabled={pending} key={`${task.targetId}:${task.side}`}>
+    <TeachingTool title={title} icon="pin" disabled={pending} key={`${task.targetId}:${task.side}`}>
       {(close) => <LocationView task={task} view={initial} onSave={onSave} feedback={feedback} onClose={close} pending={pending} />}
     </TeachingTool>
   )
@@ -148,7 +151,7 @@ export function TeachingTools({ task, fields, reminder }) {
     <div className="execution-tools">
       {location ? <LocationTool title="看位置" task={task} view={fields.teachingView} /> : null}
       {fields.instructions || demo ? (
-        <TeachingTool title="怎么做">
+        <TeachingTool title="怎么做" icon="book">
           <strong>{task.targetTitle}</strong>
           {reminder ? <p className="execution-reminder">{reminder}</p> : null}
           {fields.position ? <p>体位：{fields.position}</p> : null}
@@ -157,7 +160,7 @@ export function TeachingTools({ task, fields, reminder }) {
         </TeachingTool>
       ) : null}
       {fields.rationale ? (
-        <TeachingTool title="为什么">
+        <TeachingTool title="为什么" icon="help">
           <strong>{task.targetTitle}</strong>
           {reminder ? <p className="execution-reminder">{reminder}</p> : null}
           <p className="execution-rationale">{fields.rationale}</p>

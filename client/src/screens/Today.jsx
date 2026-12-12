@@ -4,6 +4,7 @@ import { matchesInitials } from "../pinyin.js"
 import { patientTitle } from "@shared/patients.js"
 import { sideReminder } from "@shared/workflow.js"
 import { AccessibleSheet } from "../components/AccessibleSheet.jsx"
+import { EmptyPlan, Icon } from "../components/Icon.jsx"
 import { ArrangeSheet } from "./ArrangeSheet.jsx"
 import { SettingsSheet } from "./SettingsSheet.jsx"
 import { TodayHandoffSheet } from "./TodayHandoffSheet.jsx"
@@ -65,35 +66,13 @@ const pendingActionText = {
   save: "正在保存",
 }
 
-function TeamStrip({ staff, groups, onTeam, onAdd }) {
-  if (staff.length === 1) {
-    return (
-      <button className="team-invite" type="button" aria-label="添加实习生" onClick={onAdd} aria-haspopup="dialog">
-        <strong>添加实习生</strong>
-        <span>在另一台手机接收任务</span>
-      </button>
-    )
-  }
-  const loads = new Map(groups.map((row) => [row.staffId, row]))
-  return (
-    <section className="team-strip" aria-label="人员负荷">
-      <button type="button" className="team-load" onClick={onTeam} aria-label="按人查看剩余工作量">
-        {[...staff, ...(loads.has(null) ? [{ id: null, name: "未派" }] : [])].map(({ id, name }) => {
-          const group = loads.get(id)
-          return (
-            <span key={id || "unassigned"}>
-              <strong>{name}</strong>
-              <small>{group?.open ? `${group.open} 项${group.minutes ? ` · ${group.minutes} 分` : ""}` : "空闲"}</small>
-            </span>
-          )
-        })}
-      </button>
-      <button type="button" className="team-plus" aria-label="添加实习生" aria-haspopup="dialog" onClick={onAdd}>＋</button>
-    </section>
-  )
+function dayLabel(day) {
+  const date = new Date(`${day}T12:00:00`)
+  if (!Number.isFinite(date.getTime())) return day
+  return `${date.getMonth() + 1}月${date.getDate()}日 周${"日一二三四五六"[date.getDay()]}`
 }
 
-export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRememberDone, onUndoable, onRefresh, onSnap, onOpen }) {
+export function Today({ snap, undoBar, live, syncPhase, syncNotice, rememberHint, onRememberDone, onUndoable, onRefresh, onSnap, onOpen }) {
   const today = useMemo(() => snap.today || [], [snap.today])
   const [banner, setBanner] = useState("")
   const [error, setError] = useState("")
@@ -201,6 +180,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   }, [today])
 
   const byStaff = snap.todayByStaff || []
+  const availableStaff = staffView ? snap.staff.filter((person) => !byStaff.some((group) => group.staffId === person.id && group.total)) : []
   const byEquipment = snap.todayByEquipment || []
   const myTasks = Array.isArray(snap.myTasks) ? snap.myTasks : null
   const myOpenTasks = useMemo(() => {
@@ -216,7 +196,9 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   // 病人多时今日单也能搜（和加入病人一个习惯：汉字/拼音首字母都行），人少时不占地方。
   const [todayQuery, setTodayQuery] = useState("")
   const filteredToday = useMemo(() => {
-    const shownToday = mineOnly ? today.filter((entry) => (entry.mineTotal || 0) > 0) : today
+    // 需要主治处理的患者排在最前面，反馈和处理入口留在同一行。
+    const shownToday = mineOnly ? today.filter((entry) => (entry.mineTotal || 0) > 0)
+      : [...today].sort((a, b) => Number(Boolean(b.firstProblemItemId)) - Number(Boolean(a.firstProblemItemId)))
     const q = todayQuery.trim()
     if (!q) return shownToday
     return shownToday.filter(
@@ -358,8 +340,6 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
   const myOpenCount = myTasks !== null ? myOpenTasks.length : mineCount
   const total = today.reduce((count, entry) => count + entry.total, 0)
   const done = today.reduce((count, entry) => count + entry.doneCount, 0)
-  const reviews = today.reduce((count, entry) => count + entry.needsReview, 0)
-  const firstReview = today.find((entry) => entry.firstProblemItemId)
 
   function addStaff(event) {
     event.preventDefault()
@@ -440,10 +420,10 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
       <header className="today-home-head">
         <div className="today-home-title">
           <h1>今日单</h1>
-          <time dateTime={snap.date}>{snap.date}</time>
-          <span className="today-home-name">{snap.me?.name}</span>
-          <button type="button" className="today-gear" aria-haspopup="dialog" onClick={() => setSettings(true)}>
-            设置
+          <time dateTime={snap.date}>{dayLabel(snap.date)}</time>
+          <span className="today-home-name" title={snap.me?.name}>{snap.me?.name}</span>
+          <button type="button" className="today-gear" title="设置" aria-haspopup="dialog" onClick={() => setSettings(true)}>
+            <Icon name="settings" size={21} /><span className="sr-only">设置</span>
           </button>
         </div>
         <div className="today-home-nav">
@@ -451,21 +431,20 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
             <button
               type="button"
               role="tab"
-              aria-selected={mineOnly}
-              className={mineOnly ? "today-tab is-on" : "today-tab"}
-              onClick={() => selectTodayView("mine")}
-            >
-              我的任务 <span className="today-home-count">{myOpenCount}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-label="全部"
               aria-selected={!mineOnly && !extraView}
               className={!mineOnly && !extraView ? "today-tab is-on" : "today-tab"}
               onClick={() => selectTodayView("all")}
             >
               全部患者
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mineOnly}
+              className={mineOnly ? "today-tab is-on" : "today-tab"}
+              onClick={() => selectTodayView("mine")}
+            >
+              我的任务 {myOpenCount ? <span className="today-home-count">{myOpenCount}</span> : null}
             </button>
           </div>
           <button
@@ -477,7 +456,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
             aria-description={extraView ? `当前${extraView}查看` : undefined}
             onClick={() => setMoreOpen(true)}
           >
-            {extraView || "更多"}
+            {extraView ? <>{extraView}<Icon name="down" size={16} /></> : <><Icon name="more" size={22} /><span className="sr-only">更多</span></>}
           </button>
         </div>
         <div className="today-home-status">
@@ -490,36 +469,15 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
           {banner ? <p className="error today-error" role="status">{banner}</p> : null}
           {commandNotice ? <p className="today-command-notice" role="status">{commandNotice}</p> : null}
           {syncNotice ? (
-            <p className={`today-changedby${syncPhase === "failed" ? " is-failed" : ""}`} role="status">{syncNotice}</p>
+            <p className={syncPhase === "failed" ? "today-changedby is-failed" : "sr-only"} role="status">{syncNotice}</p>
           ) : null}
         </div>
-        {!mineOnly ? (
-          <div className="dispatch-today">
-            <div>
-              <strong>{today.length} 位患者 · {total - done} 项待做</strong>
-              <span>{total ? `已完成 ${done} / ${total} 项` : "点人体开单，复诊可照上次"}</span>
-            </div>
-            <button type="button" aria-haspopup="dialog" aria-expanded={arrangeOpen} onClick={() => setArrangeOpen(true)}>
-              <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 3v14M3 10h14" /></svg>
-              安排
-            </button>
-          </div>
-        ) : null}
       </header>
       <div className="today-scroll" ref={scrollRef}>
         <div className="pull-label" style={{ height: shown }} aria-live="polite">
           {shown > 0 ? hint : ""}
         </div>
         <div className="today-shift" style={shown ? { transform: `translateY(${shown}px)` } : undefined}>
-          {rememberHint ? (
-            <div className="today-remember" role="status">
-              <span>{`${rememberHint.patientName}的改动只记在今天`}</span>
-              <span className="today-remember-actions">
-                <button type="button" className="today-gear" disabled={pending} onClick={rememberCondition}>也记回病症</button>
-                <button type="button" className="today-gear" disabled={pending} onClick={() => onRememberDone?.()}>不用</button>
-              </span>
-            </div>
-          ) : null}
           {equipmentView ? (
             byEquipment.length === 0 ? (
               <p className="today-empty">今天还没有设备任务</p>
@@ -639,11 +597,11 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
             )
           ) : mineOnly && myTasks !== null ? (
             <section className="today-my-queue" aria-label="我的任务">
-              {myTasks.length ? (
+              {myOpenTasks.length ? (
                 <div className="todo-progress">
-                  <span>待做 <strong>{myOpenCount}</strong></span>
+                  <span>今日进度</span>
                   <progress aria-label="我的完成进度" value={myCompletedCount} max={myTasks.length} />
-                  <span>完成 {myCompletedCount}/{myTasks.length}</span>
+                  <span>已完成 {myCompletedCount}/{myTasks.length}</span>
                 </div>
               ) : null}
               {/* 保存期间队列共用一把写锁：其他按钮明确禁用，并说清在等什么。 */}
@@ -673,14 +631,20 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                         >
                           <span className="today-my-later-order">{myIndex + 1}</span>
                           <span className="today-my-later-body">
-                            <strong>{titleOf(task)}</strong>
-                            <span className="today-my-later-target">{task.targetTitle}{task.equipmentSummary ? ` · ${task.equipmentSummary}` : ""}</span>
+                            <span className="today-my-later-heading">
+                              <strong>{titleOf(task)}</strong>
+                              <span className="today-my-later-target">{task.targetTitle}</span>
+                            </span>
+                            {task.equipmentSummary ? <span className="today-my-later-target">{task.equipmentSummary}</span> : null}
                             {reminder ? <span className="today-my-later-safety">{reminder}</span> : null}
                             {task.todayLine ? <span className="today-my-later-safety">{task.todayLine}</span> : null}
                             {task.caution ? <span className="today-my-later-safety">{`特别交代：${task.caution}`}</span> : null}
                             {task.note ? <span className="today-my-later-safety">{`患者提醒：${task.note}`}</span> : null}
+                            {task.reason && (task.reason !== "现在可以做" || task.canExecute === false) ? (
+                              <span className="today-my-later-reason">{task.reason}</span>
+                            ) : null}
                           </span>
-                          <span className="today-my-later-reason">{task.reason || "待执行"}</span>
+                          <Icon name="next" size={16} />
                         </button>
                       )
                     }
@@ -708,6 +672,7 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
                 </div>
               ) : (
                 <div className="today-empty">
+                  <EmptyPlan complete={myCompletedCount > 0} />
                   <p>{myTasks.length ? "我的任务都完成了" : multi ? "今天还没有派给你的任务" : "今天还没有任务"}</p>
                   {myCompletedCount ? <span>{`已完成 ${myCompletedCount} 项`}</span> : null}
                   <button type="button" className="today-gear" onClick={() => selectTodayView("all")}>查看全部患者</button>
@@ -715,59 +680,61 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
               )}
             </section>
           ) : staffView ? (
-            byStaff.length === 0 ? (
-              <p className="today-empty">今天还没有病人</p>
-            ) : (
-              byStaff.map((group) => {
+            <div className="team-overview">
+              {byStaff.filter((group) => group.total).map((group) => {
                 const open = Number.isFinite(group.open)
                   ? group.open
                   : Math.max(0, Number(group.total || 0) - Number(group.done || 0))
                 return (
-                <section key={group.staffId || "none"} className="today-group">
-                  <h2 className="today-group-title today-staff-title">
-                    <span>{group.name}</span>
-                    <span className="today-staff-meta">
-                      <span className="today-group-count">
-                        {`${group.done}/${group.total}`}
-                        {group.minutes ? ` · 剩约${group.minutes}分钟` : ""}
+                  <section key={group.staffId || "none"} className="today-group">
+                    <h2 className="today-group-title today-staff-title">
+                      <span>{group.name}</span>
+                      <span className="today-staff-meta">
+                        <span className="today-group-count">
+                          {`${group.done}/${group.total}`}
+                          {group.minutes ? ` · 剩约${group.minutes}分钟` : ""}
+                        </span>
+                        {staffCount > 1 && group.staffId && open > 0 ? (
+                          <button
+                            type="button"
+                            className="today-handoff-btn"
+                            onClick={() => setHandoffGroup(group)}
+                          >
+                            {`移交 ${open} 项`}
+                          </button>
+                        ) : null}
                       </span>
-                      {staffCount > 1 && group.staffId && open > 0 ? (
+                    </h2>
+                    <div className="today-list">
+                      {group.patients.map((row) => (
                         <button
+                          key={row.entryId}
                           type="button"
-                          className="today-handoff-btn"
-                          onClick={() => setHandoffGroup(group)}
+                          className="row-btn today-row"
+                          onClick={() => onOpen(row.entryId)}
                         >
-                          {`移交 ${open} 项`}
+                          <span className="today-name">{titleOf(row)}</span>
+                          <span className="today-count">{`${row.done}/${row.total}`}</span>
                         </button>
-                      ) : null}
-                    </span>
-                  </h2>
-                  <div className="today-list">
-                    {group.patients.map((row) => (
-                      <button
-                        key={row.entryId}
-                        type="button"
-                        className="row-btn today-row"
-                        onClick={() => onOpen(row.entryId)}
-                      >
-                        <span className="today-name">{titleOf(row)}</span>
-                        <span className="today-count">{`${row.done}/${row.total}`}</span>
-                      </button>
-                    ))}
-                  </div>
-                </section>
+                      ))}
+                    </div>
+                  </section>
                 )
-              })
-            )
+              })}
+              {availableStaff.map((person) => (
+                <div className="today-group-title" key={person.id}>
+                  <span>{person.name}</span><span className="today-group-count">空闲</span>
+                </div>
+              ))}
+            </div>
           ) : (
             <div className="today-list today-patient-list">
-              {firstReview ? (
-                <button className="dispatch-review" type="button" onClick={() => onOpen(firstReview.id, undefined, firstReview.firstProblemItemId)}>
-                  <strong>{reviews} 项反馈待处理</strong><span>查看第一项 ›</span>
-                </button>
+              {today.length ? (
+                <div className="today-summary">
+                  <span>{today.length} 位患者</span>
+                  <span>{total && done === total && today.every((entry) => entry.total) ? "今日已全部完成" : `${total - done} 项待做`}</span>
+                </div>
               ) : null}
-              <TeamStrip staff={snap.staff} groups={byStaff} onTeam={() => selectTodayView("staff")}
-                onAdd={() => { setError(""); setAddingStaff(true) }} />
               {today.length >= 8 || todayQuery ? (
                 <input
                   className="today-search today-filter"
@@ -780,60 +747,86 @@ export function Today({ snap, live, syncPhase, syncNotice, rememberHint, onRemem
               ) : null}
               {filteredToday.length === 0 ? (
                 <div className="today-empty">
+                  {!todayQuery.trim() ? <EmptyPlan /> : null}
                   <p>{todayQuery.trim() ? "没搜到这位病人" : mineOnly ? "还没有派给你的项" : "今天还没有病人"}</p>
                   {todayQuery.trim() ? (
                     <button type="button" className="secondary today-clear-search" onClick={() => setTodayQuery("")}>
                       清除搜索
                     </button>
-                  ) : !mineOnly ? <span>点「安排」搜索姓名或新建患者</span> : null}
+                  ) : !mineOnly ? <span>点下方「安排」新建患者或安排复诊</span> : null}
                 </div>
               ) : filteredToday.map((entry) => {
                 // 单人治疗室在「全部」里仍直接显示行内完成：所有项都算自己的。
                 const inline = mineOnly || !multi
                 const showComplete = inline && entry.mineNextId
+                const detail = [
+                  entry.conditionNames?.filter((name) => name !== "新病症").join("、"),
+                  showComplete && entry.mineNextName && `当前：${entry.mineNextName}`,
+                ].filter(Boolean).join(" · ")
                 return (
-                <div key={entry.id} className={showComplete ? "today-row-wrap" : undefined}>
-                  <button
-                    type="button"
-                    className="row-btn today-row"
-                    onClick={() => onOpen(todayByPatient.get(entry.patientId)?.id || entry.id, undefined, entry.firstProblemItemId || undefined)}
-                  >
-                    <span className="today-patient-heading">
-                      <span className="today-name">{titleOf(entry)}</span>
-                      {entry.visitCount > 1 ? <span className="today-visit">{`第${entry.visitCount}次`}</span> : null}
-                    </span>
-                    <span className={`today-count${entry.total && entry.total === entry.doneCount ? " is-done" : ""}`}>
-                      {!entry.total ? "点人体开单 ›" : inline ? `${entry.mineDone}/${entry.mineTotal}` : `${entry.doneCount}/${entry.total}`}
-                    </span>
-                    {entry.needsReview ? <span className="today-note today-review">{`${entry.needsReview} 项需主治处理${entry.firstProblemItemId ? " ›" : ""}`}</span> : null}
-                    {entry.note ? <span className="today-note">{`⚠ ${entry.note}`}</span> : null}
-                    {entry.conditionNames?.length ? (
-                      <span className="today-conditions">{entry.conditionNames.join("、")}</span>
-                    ) : null}
-                    {showComplete && entry.mineNextName ? (
-                      <span className="today-conditions">{`当前：${entry.mineNextName}`}</span>
-                    ) : null}
-                    {showComplete && entry.mineNextTodayLine ? (
-                      <span className="today-today-line">{entry.mineNextTodayLine}</span>
-                    ) : null}
-                  </button>
-                  {showComplete ? (
+                  <div key={entry.id} className="today-row-wrap">
                     <button
                       type="button"
-                      className="today-complete"
-                      disabled={Boolean(busyEntryId)}
-                      onClick={() => completeMine(entry)}
+                      className={`row-btn today-row${entry.firstProblemItemId ? " dispatch-review" : ""}`}
+                      onClick={() => onOpen(todayByPatient.get(entry.patientId)?.id || entry.id, undefined, entry.firstProblemItemId || undefined)}
                     >
-                      {busyEntryId === entry.id ? "正在完成…" : "完成"}
+                      <span className="today-patient-heading">
+                        <span className="today-name">{titleOf(entry)}</span>
+                        {entry.visitCount > 1 ? <span className="today-visit">{`第${entry.visitCount}次`}</span> : null}
+                      </span>
+                      <span className={`today-count${entry.total && entry.total === entry.doneCount ? " is-done" : ""}`}>
+                        {!entry.total ? "点人体开单" : inline ? `${entry.mineDone}/${entry.mineTotal}` : `${entry.doneCount}/${entry.total}`}
+                      </span>
+                      {showComplete ? null : <Icon name="next" size={17} />}
+                      {detail ? <span className="today-conditions">{detail}</span> : null}
+                      {entry.needsReview ? <span className="today-note today-review"><Icon name="flag" size={15} /> {entry.needsReview} 项反馈待处理</span> : null}
+                      {entry.note ? <span className="today-note">提醒：{entry.note}</span> : null}
+                      {showComplete && entry.mineNextTodayLine ? (
+                        <span className="today-today-line">{entry.mineNextTodayLine}</span>
+                      ) : null}
                     </button>
-                  ) : null}
-                </div>
+                    {showComplete ? (
+                      <button
+                        type="button"
+                        className="today-complete"
+                        disabled={Boolean(busyEntryId)}
+                        onClick={() => completeMine(entry)}
+                      >
+                        {busyEntryId === entry.id ? "正在完成…" : "完成"}
+                      </button>
+                    ) : null}
+                  </div>
                 )
               })}
             </div>
           )}
         </div>
       </div>
+      {undoBar || (rememberHint && !mineOnly ? (
+        <div className="today-remember" role="status">
+          <span>{`${rememberHint.patientName}的改动只记在今天`}</span>
+          <span className="today-remember-actions">
+            <button type="button" className="today-gear" disabled={pending} onClick={rememberCondition}>也记回病症</button>
+            <button type="button" className="today-gear" onClick={() => onRememberDone?.()}>不用</button>
+          </span>
+        </div>
+      ) : null)}
+      {!mineOnly ? (
+        <footer className="dispatch-today">
+          {staffCount > 1 && !staffView ? (
+            <button className="team-load" type="button" onClick={() => selectTodayView("staff")} aria-label="按人查看剩余工作量">
+              <Icon name="team" />团队 · {staffCount} 人
+            </button>
+          ) : (
+            <button className="team-invite" type="button" aria-haspopup="dialog" onClick={() => { setError(""); setAddingStaff(true) }}>
+              <Icon name="invite" />添加实习生
+            </button>
+          )}
+          <button className="primary" type="button" aria-haspopup="dialog" aria-expanded={arrangeOpen} onClick={() => setArrangeOpen(true)}>
+            <Icon name="add" size={22} />安排
+          </button>
+        </footer>
+      ) : null}
       {addingStaff ? (
         <AccessibleSheet title="添加实习生" backdropClassName="sheet-back" className="sheet team-sheet"
           handleClassName="sheet-handle" onClose={() => { setAddingStaff(false); setError("") }}>

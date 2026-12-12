@@ -317,7 +317,7 @@ try {
   const beforeCommand = JSON.parse(fs.readFileSync(path.join(dataDir, "clinic.json"), "utf8"))
   const beforeItemCount = Object.values(beforeCommand.days).flatMap((day) => day.entries).find((row) => row.id === patient.entry.id).items.length
   await clickButton(page, "安排")
-  await waitText(page, ["搜病人或输新名字", "设备测试阿姨"])
+  await waitText(page, ["安排患者", "设备测试阿姨"])
   await page.locator(".today-command-patient:not(.is-new)").filter({ hasText: "设备测试阿姨" }).click()
   await waitText(page, ["换病人"])
   await page.waitForSelector(".today-command-input", { state: "visible" })
@@ -418,7 +418,7 @@ try {
   await page.reload({ waitUntil: "load" })
   await waitText(page, ["今日单", "安排"])
   await clickButton(page, "安排")
-  await waitText(page, ["未加入今天", "未加入阿姨"])
+  await waitText(page, ["安排患者", "未加入阿姨"])
   await page.locator(".today-command-patient:not(.is-new)").filter({ hasText: "未加入阿姨" }).click()
   await waitText(page, ["换病人"])
   await page.waitForSelector(".today-command-input", { state: "visible" })
@@ -442,6 +442,7 @@ try {
 
   await clickButton(page, "设置")
   await waitText(page, ["任务提醒"])
+  await page.locator(".settings-sheet summary").filter({ hasText: "任务提醒" }).click()
   const notificationText = await bodyText(page)
   if (
     !notificationText.includes("开启任务提醒") &&
@@ -461,7 +462,7 @@ try {
   await page.reload({ waitUntil: "load" })
   await waitText(page, ["今日单", "安排"])
   await clickButton(page, "安排")
-  await waitText(page, ["搜病人或输新名字"])
+  await waitText(page, ["安排患者"])
   await page.getByRole("searchbox", { name: "搜病人或输入新病人姓名" }).fill("病症加入阿姨")
   await page.locator(".today-command-patient:not(.is-new)").filter({ hasText: "病症加入阿姨" }).click()
   await waitText(page, ["选择今天要做的病症", "左膝痛", "加入今天"])

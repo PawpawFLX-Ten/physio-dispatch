@@ -119,7 +119,6 @@ export function WorkflowControls({ entry, pending, onSave }) {
       event.preventDefault()
       onSave({ bedLabel: new FormData(event.currentTarget).get("bedLabel") })
     }}>
-      <h3>执行安排</h3>
       <label className="workflow-check"><input type="checkbox" checked={entry.sequential} disabled={pending} onChange={(event) => onSave({ sequential: event.target.checked })} />按顺序执行（前一步完成后再做下一步）</label>
       <label className="field">床位 / 现场位置<input name="bedLabel" defaultValue={entry.bedLabel} maxLength={60} placeholder="例如 3 号床" /></label>
       <button type="submit" className="secondary" disabled={pending}>保存位置</button>

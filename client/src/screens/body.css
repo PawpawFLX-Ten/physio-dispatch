@@ -1,8 +1,7 @@
-.body-stage {
+.body-stage, .execution-teaching .body-stage {
   position: relative;
   width: 100%;
-  height: 42vh;
-  background: var(--press);
+  background: var(--model-bg);
   overflow: hidden;
   user-select: none;
 }
@@ -36,26 +35,38 @@
   position: absolute;
   /* 失败提示层是 z-index 4：操作按钮必须浮在它上面，否则「重试」看不见也点不到。 */
   z-index: 5;
+  left: 8px;
   right: 8px;
   bottom: 8px;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 8px;
-  max-width: 72%;
+  pointer-events: none;
 }
 
-.body-stage-actions button {
-  min-width: 48px;
-  min-height: 48px;
-  padding: 12px 16px;
+.body-stage-actions > * {
+  pointer-events: auto;
+  box-shadow: 0 2px 8px rgb(22 44 79 / 7%);
+  background: var(--card-veil);
+  border-radius: 12px;
+}
+.body-view-group { display: flex; }
+.body-stage .body-stage-actions button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 14px;
-  background: var(--card);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line);
-  font: inherit;
-  font-size: 17px;
+  border-radius: 11px;
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 500;
+}
+.body-view-group button { background: transparent; }
+.body-stage .body-view-group button[aria-pressed="true"] {
+  color: var(--action);
+  font-weight: 650;
+  background: var(--accent-bg);
+  box-shadow: inset 0 0 0 2px var(--card);
 }
 
 .body-stage-credit {
@@ -65,7 +76,7 @@
   left: 8px;
   right: 8px;
   margin: 0;
-  color: #7a7268;
+  color: var(--muted);
   font-size: 10px;
   line-height: 1.2;
   text-align: center;
@@ -82,7 +93,7 @@
   justify-content: center;
   margin: 0;
   padding: 16px;
-  background: var(--press);
+  background: var(--model-bg);
   text-align: center;
   color: var(--muted);
   font-size: 16px;

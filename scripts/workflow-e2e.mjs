@@ -92,6 +92,8 @@ try {
     const row = page.locator(".today-command-patient:not(.is-new)").filter({ hasText: name })
     if (await row.count()) await row.click()
     else await page.getByRole("button", { name: "换病人", exact: true }).waitFor()
+    const edit = page.getByRole("button", { name: /调整方案/, expanded: false })
+    if (await edit.isVisible()) await edit.click()
     await page.getByRole("textbox", { name: "输入吩咐" }).fill(text)
     const previewBtn = page.getByRole("button", { name: "预览安排", exact: true })
     if (await previewBtn.count()) {
@@ -100,12 +102,13 @@ try {
     }
   }
   const doc = await phone("doc")
-  await doc.getByRole("tab", { name: "全部", selected: true }).waitFor()
+  await doc.getByRole("tab", { name: "全部患者", selected: true }).waitFor()
   await doc.getByRole("button", { name: "安排", exact: true }).click()
   await doc.locator(".today-command-patient").filter({ hasText: "复用测试患者" }).click()
-  if (!(await doc.getByRole("checkbox", { name: "按顺序执行" }).isChecked())) throw new Error("复诊未显示上次的顺序设置")
   await doc.getByLabel("派给", { exact: true }).selectOption(aide.id)
   await doc.screenshot({ path: path.join(dir, "arrange-quick.png") })
+  await doc.getByRole("button", { name: /调整方案/ }).click()
+  if (!(await doc.getByRole("checkbox", { name: "按顺序执行" }).isChecked())) throw new Error("复诊未显示上次的顺序设置")
   await doc.getByRole("button", { name: "接上次未完成", exact: true }).click()
   const undoQuick = doc.locator(".today-last-action")
   await undoQuick.waitFor()
@@ -168,7 +171,7 @@ try {
   const update = await (await completion).json()
   if (!update.todayOnly || update.patients || update.entry) throw new Error("正常完成任务仍传输全量档案")
   await first.waitFor({ state: "detached" })
-  await aidePage.getByRole("tab", { name: "全部", exact: true }).click()
+  await aidePage.getByRole("tab", { name: "全部患者", exact: true }).click()
   await aidePage.getByRole("button", { name: "安排", exact: true }).click()
   await aidePage.locator(".today-command-patient").filter({ hasText: "模板测试患者" }).waitFor()
   await aidePage.getByRole("button", { name: "收起", exact: true }).click()
@@ -183,7 +186,7 @@ try {
   await blocked.getByRole("button", { name: "遇到问题", exact: true }).click()
   const feedbackDraft = "请主治再确认体位"
   await blocked.getByRole("textbox").fill(feedbackDraft)
-  await aidePage.getByRole("tab", { name: "全部", exact: true }).click()
+  await aidePage.getByRole("tab", { name: "全部患者", exact: true }).click()
   await aidePage.getByRole("tab", { name: /我的任务/ }).click()
   await blocked.getByRole("button", { name: "遇到问题", exact: true }).click()
   if (await blocked.getByRole("textbox").inputValue() !== feedbackDraft) throw new Error("切换视图丢失了反馈草稿")
@@ -284,7 +287,7 @@ try {
     }
     await route.continue()
   })
-  const tuck = doc.getByRole("button", { name: "收起人体", exact: true })
+  const tuck = doc.getByRole("button", { name: /收起人体，展开清单/ })
   if (await tuck.isVisible()) await tuck.click()
   const row = doc.locator(`[data-item="${deletedId}"] .patient-row-copy`)
   await row.scrollIntoViewIfNeeded()

@@ -18,6 +18,7 @@ import { findTodayMark, painByOrder, painOrderKeys, parseTodayMark } from "@shar
 import { PATIENT_CODE_MAX, patientIdentityClash, patientIdentityMessage, patientTitle } from "@shared/patients.js"
 import { useBackLayer } from "../back-layer.js"
 import { ErrorBoundary } from "../ErrorBoundary.jsx"
+import { Icon } from "../components/Icon.jsx"
 // 人体舞台单独成包：Three.js 和模型加载逻辑只在真正展开人体时下载；
 // 收起人体、只用清单/搜索的患者完全不花这份流量。
 const BodyStage = lazy(() =>
@@ -100,7 +101,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   const [renameCode, setRenameCode] = useState("")
   const [manageOpen, setManageOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
-  // 人体不可用（或还没项目）时，也能从主诉旁直接记今天的疼痛与限制。
+  // 人体不可用（或还没项目）时，也能从更多菜单记主诉今天的疼痛与限制。
   const [markOpen, setMarkOpen] = useState(false)
   const [bodyGroup, setBodyGroup] = useState(null)
   // 查看参与肌肉：正在看的那一项 id，没有则 null。不是弹层。
@@ -283,6 +284,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     // 待处理直达：带着问题项 id 进来时直接升起那张项目卡（项还在才升）。
     const focusOn = (loaded) => {
       if (focusItemId && loaded?.entry?.items?.some((row) => row.id === focusItemId)) {
+        setPickedItemId(focusItemId)
         setActiveItemId(focusItemId)
       }
     }
@@ -594,8 +596,9 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       return
     }
 
-    // 无主诉时两种模式都沿用原语义：先定要治的位置。设备要作用在主诉区域时再点一次。
-    if (!entry.chiefSiteId) {
+    // 尚未定主诉的旧单也可以从人体查看已有项目；新增前仍须先定主诉。
+    const existing = itemsOnSpot(entry.items, targetId, pickedSide)
+    if (reselecting || (!entry.chiefSiteId && !existing.length)) {
       if (!allowsChief(target)) {
         setNotice({ text: "请先点膝盖、腰、肩或颈", tone: "error" })
         return
@@ -613,16 +616,20 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       const matches = entry.items.filter((item) => item.targetId === targetId &&
         (!item.side || item.side === pickedSide) && !isEquipmentItem(item))
       if (matches.length > 1 || (matches.length && !batchAvailable(matches[0]))) {
-        setNotice({ text: matches.length > 1 ? "此处有多个项目，请在下方按序号选择" : "已完成或暂停的项目不能批量修改", tone: "error" })
+        setNotice({ text: matches.length > 1 ? "此处有多个项目，请在「已有项目」按序号选择" : "已完成或暂停的项目不能批量修改", tone: "error" })
         return
       }
       toggleBatch({ targetId, side: pickedSide, itemId: matches[0]?.id })
       return
     }
 
-    // 设备模式先于 reselect/普通下手判断：膝/颈这类 equipmentCapable 主诉区域
+    // 设备模式先于普通下手判断：膝/颈这类 equipmentCapable 主诉区域
     // 也能作为设备作用目标，同一点击不再解释成“重选主诉”。
-    if (addMode === "equipment" && allowsEquipment(target)) {
+    if (addMode === "equipment") {
+      if (!allowsEquipment(target)) {
+        setNotice({ text: "此处没有可选设备或动作，请点其他部位", tone: "error" })
+        return
+      }
       if (hasSides(target) && !pickedSide) {
         setNotice({ text: "这个部位需要明确的左侧或右侧，请从人体侧面点选", tone: "error" })
         return
@@ -634,15 +641,6 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       return
     }
 
-    // 手动模式的 reselect：点了主诉之外的可当主诉目标，才改要治的位置。
-    if (reselecting) {
-      if (!allowsChief(target)) return
-      const ok = await mutate(() => api.setChief(entryId, targetId, pickedSide))
-      if (ok) setReselecting(false)
-      return
-    }
-
-    const existing = itemsOnSpot(entry.items, targetId, pickedSide)
     if (existing.length) {
       setNotice(blankNotice)
       closeSheets()
@@ -680,6 +678,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     if (!highlightTargets(item).length) return
     setNotice(blankNotice)
     closeSheets()
+    setTucked(false)
     setReselecting(false)
     setInspect(itemId)
   }
@@ -736,6 +735,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   }
 
   function openListPicker() {
+    switchMode("manual")
     setNotice(blankNotice)
     closeSheets()
     setListOpen(true)
@@ -868,6 +868,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
     }
     mutate(() => api.quickAdd(entryId, payload), {
       success: safeParsed.items.length ? `已加 ${safeParsed.items.length} 项` : "已记要治的地方",
+      onSuccess: safeParsed.items.length ? selectedLatest : undefined,
       fail: "未能保存",
     }).then((ok) => {
       if (ok) afterSave?.()
@@ -1120,8 +1121,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   }
 
   const activeItem = entry.items?.find((item) => item.id === activeItemId) || null
-  const pickedItem = entry.items.find((item) => item.id === pickedItemId) || entry.items.find((item) => !item.done)
-  const pickedIndex = entry.items.indexOf(pickedItem)
+  const pickedItem = entry.items.find((item) => item.id === pickedItemId && !item.done) || entry.items.find((item) => !item.done)
   const assignItem = entry.items?.find((item) => item.id === itemAssignId) || null
   const bodyGroupItems = bodyGroup
     ? itemsOnSpot(entry.items, bodyGroup.targetId, bodyGroup.side)
@@ -1171,6 +1171,12 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   const chiefTitle = entry.chiefSiteId
     ? targetTitle(entry.chiefSiteId, hasSides(targetById(entry.chiefSiteId)) ? entry.chiefSide : null)
     : ""
+  const choosingChief = !assessing && ((!chiefTitle && !entry.items.length) || reselecting)
+  const subtitle = [
+    entryConditions.length <= 1 && names !== chiefTitle && names !== chiefTitle.replace(/膝盖$/, "膝") && names !== "新病症" && names,
+    entry.bedLabel, entry.sequential && "按顺序执行",
+  ].filter(Boolean).join(" · ")
+  const progress = `${entry.items.filter((row) => row.done).length}/${entry.items.length}`
   const focusName = entryConditions.length
     ? (entryConditions.find((condition) => condition.id === entry.focusConditionId) || entryConditions[0]).name
     : ""
@@ -1195,17 +1201,27 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
   }
 
   return (
-    <main className={`patient-day body-workspace${batchMode || assessing ? " is-mapping" : ""}`}>
+    <main className={`patient-day body-workspace${batchMode || assessing ? " is-mapping" : ""}${choosingChief ? " is-choosing" : ""}`}>
       <header className="patient-top">
         <div className="patient-title-line">
-          <button type="button" className="back" onClick={batchMode || assessing ? () => switchMode("manual") : handleBack}>返回</button>
-          <div>
-            <h1>{patientTitle(entry.patientName, entry.patientTag)}</h1>
-            {names || entry.bedLabel || entry.sequential ? (
-              <p className="patient-conditions">{[names, entry.bedLabel, entry.sequential && "按顺序执行"].filter(Boolean).join(" · ")}</p>
-            ) : null}
-          </div>
-          <span className="patient-progress">{entry.items.filter((row) => row.done).length}/{entry.items.length} 完成</span>
+          <button type="button" className="back" onClick={batchMode || assessing ? () => switchMode("manual") : reselecting ? () => setReselecting(false) : handleBack}>
+            <Icon name="back" size={24} /><span className="sr-only">返回</span>
+          </button>
+          <h1>{patientTitle(entry.patientName, entry.patientTag)}</h1>
+          {subtitle ? <p className="patient-conditions">{subtitle}</p> : null}
+          {(chiefTitle || entry.items.length > 0) && !assessing ? (
+            <button type="button" className="body-chief" disabled={pending || batchMode}
+              onClick={() => { switchMode("manual"); setInspect(null); setTucked(false); setReselecting(!reselecting); lowerRef.current?.scrollTo(0, 0) }}>
+              {reselecting ? "取消重选" : chiefTitle ? `要治 ${chiefTitle}` : "选主诉"}
+              {!batchMode && !reselecting ? <Icon name="down" size={15} /> : null}
+            </button>
+          ) : null}
+          {!batchMode && !assessing ? (
+            <button type="button" className="patient-more" title="更多" aria-haspopup="dialog" disabled={pending}
+              onClick={() => { setNotice(blankNotice); closeSheets(); setMoreOpen(true) }}>
+              <Icon name="more" size={22} /><span className="sr-only">更多</span>
+            </button>
+          ) : null}
         </div>
         {live === false ? (
           <p className="patient-offline" role="status">连接断了，正在重连…恢复后自动刷新</p>
@@ -1234,7 +1250,7 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       <div className={["patient-stage", modelTucked ? "is-tucked" : "", inspectNames.length ? "is-inspecting" : ""].filter(Boolean).join(" ")}>
         {modelTucked ? (
           <div className="patient-stage-tucked">
-            <span>{entry.chiefSiteId ? `要治 ${chiefTitle}` : "人体已收起"}</span>
+            <span>治疗清单 · 已完成 {progress}</span>
             {/* 收起/展开是纯本地状态，不等保存：开单慢时也要能马上把清单放大。 */}
             <button type="button" className="secondary" onClick={() => setModelTucked(false)}>
               展开人体
@@ -1242,9 +1258,13 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
           </div>
         ) : (
           <>
-            <button type="button" className="patient-stage-tuck" onClick={() => setModelTucked(true)}>
-              收起人体
-            </button>
+            {!batchMode && !assessing && !reselecting && entry.items.length > 0 ? (
+              <button type="button" className="patient-stage-tuck" disabled={pending && addMode !== "manual"}
+                onClick={() => { switchMode("manual"); setInspect(null); setModelTucked(true) }}
+                title="收起人体，展开清单" aria-label={`收起人体，展开清单，已完成 ${progress}`}>
+                <Icon name="list" size={17} />清单 {progress}
+              </button>
+            ) : null}
             {/* 人体包尚未下载时给一块和画布同高的占位，避免清单跳动；清单本身照常可操作。 */}
             <ErrorBoundary
               fallback={({ retry }) => (
@@ -1289,159 +1309,138 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
         ) : null}
       </div>
 
-      <div className="body-toolbar">
-        <div className="patient-mode-switch" role="group" aria-label="人体点选模式">
-          {[["manual", "手动"], ["batch", "多选"], ["equipment", "设备"], ["assessment", "评估"]].map(([mode, label]) =>
-            mode === "assessment" && publicDemo ? null : (
-              <button key={mode} type="button" className={`patient-mode-btn${addMode === mode ? " is-on" : ""}`}
-                aria-pressed={addMode === mode} disabled={pending || (mode === "batch" && !entry.chiefSiteId)}
-                onClick={() => switchMode(mode)}>{label}</button>
-            ),
+      <div className="patient-panel">
+        {!choosingChief && !modelTucked ? (
+          <div className="body-toolbar">
+            <div className="patient-mode-switch" role="group" aria-label="人体点选模式">
+              {[["manual", "手动"], ["batch", "多选"], ["equipment", "设备"], ["assessment", "评估"]].map(([mode, label]) =>
+                mode === "assessment" && publicDemo ? null : (
+                  <button key={mode} type="button" className={`patient-mode-btn${addMode === mode ? " is-on" : ""}`}
+                    aria-pressed={addMode === mode} disabled={pending || (!entry.chiefSiteId && (mode === "batch" || mode === "equipment"))}
+                    onClick={() => switchMode(mode)}>{label}</button>
+                ),
+              )}
+            </div>
+          </div>
+        ) : null}
+        <div className="patient-lower" ref={lowerRef}>
+          {!covering && !spotTarget ? <Notice notice={notice} /> : null}
+          {batchMode ? (
+            <BodyBatch entry={entry} staff={staff} selection={selection} pending={pending}
+              onToggle={toggleBatch} onPick={onSelect} onReset={() => setSelection(EMPTY_SELECTION)}
+              onSubmit={saveBatch} />
+          ) : assessing ? (
+            <AssessmentMap entry={entry} day={assessmentDay} spots={assessmentSpots} onPick={onSelect}
+              onDay={(day) => { setNotice(blankNotice); setAssessmentDay(day) }}
+              onNotes={() => { setNotice(blankNotice); setAssessmentOpen(true) }} />
+          ) : (
+            <>
+              {choosingChief ? (
+                <>
+                  <div className="chief-prompt">
+                    <strong>{reselecting ? "重新选择要治的地方" : "先点要治的地方"}</strong>
+                    {!reselecting && !publicDemo ? <button type="button" className="today-gear" disabled={pending} onClick={() => switchMode("assessment")}>评估</button> : null}
+                    {!reselecting ? (
+                      <button type="button" className="today-gear" disabled={pending} onClick={openListPicker}>
+                        <Icon name="search" size={16} />加项
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="chief-shortcuts" aria-label="主诉位置">
+                    {["knee", "shoulder", "lumbar", "neck"].flatMap((id) =>
+                      (hasSides(targetById(id)) ? ["left", "right"] : [null]).map((side) => (
+                        <button type="button" key={`${id}:${side}`} disabled={pending} onClick={() => onSelect(id, side)}>
+                          {targetTitle(id, side)}
+                        </button>
+                      )),
+                    )}
+                  </div>
+                </>
+              ) : null}
+              {addMode === "equipment" && entry.chiefSiteId ? (
+                <p className="patient-hint is-mode">点人体部位，选择设备或动作</p>
+              ) : !choosingChief && !entry.items.length && !modelTucked ? (
+                <p className="patient-hint">点肌肉加项，或切换「多选」一起安排</p>
+              ) : null}
+              {!choosingChief && addMode === "manual" ? (
+                <>
+                  <PlanList
+                    items={entry.items || []}
+                    currentIndex={firstUndone}
+                    pickedId={pickedItem?.id}
+                    solo={solo}
+                    todayMarks={publicDemo ? [] : entry.todayMarks}
+                    inspectId={inspectNames.length ? inspect : null}
+                    onInspect={beginInspect}
+                    onToggle={(item) =>
+                      mutate(() => withVersion((v) => api.patchItem(entryId, item.id, { done: !item.done }, v)), {
+                        fail: "未能保存",
+                      })
+                    }
+                    onAssign={(item) => {
+                      setNotice(blankNotice)
+                      closeSheets()
+                      setItemAssignId(item.id)
+                    }}
+                    onOpen={openItem}
+                    onRemove={removeWithUndo}
+                    onReorder={(orderedIds) =>
+                      mutate(() => withVersion((v) => api.reorder(entryId, orderedIds, v)), { fail: "未能保存" })
+                    }
+                  />
+                  <EntryPairings
+                    entry={entry}
+                    pairings={pairings}
+                    pending={pending}
+                    compact
+                    onPickWork={addWorkItem}
+                    onMore={openListPicker}
+                  />
+                </>
+              ) : null}
+            </>
           )}
         </div>
-        {!assessing && entry.chiefSiteId && !modelTucked ? (
-          <button type="button" className="body-chief" disabled={pending || batchMode}
-            onClick={() => { switchMode("manual"); setReselecting(!reselecting) }}>
-            {reselecting ? "取消重选" : `要治 ${chiefTitle}`}
-          </button>
-        ) : null}
-      </div>
-      <div className="patient-lower" ref={lowerRef}>
-        {!covering && !spotTarget ? <Notice notice={notice} /> : null}
-        {batchMode ? (
-          <BodyBatch entry={entry} staff={staff} selection={selection} pending={pending}
-            onToggle={toggleBatch} onPick={onSelect} onReset={() => setSelection(EMPTY_SELECTION)}
-            onCancel={() => { setSelection(EMPTY_SELECTION); setAddMode("manual"); setNotice(blankNotice) }}
-            onSubmit={saveBatch} />
-        ) : assessing ? (
-          <AssessmentMap entry={entry} day={assessmentDay} spots={assessmentSpots} onPick={onSelect}
-            onDay={(day) => { setNotice(blankNotice); setAssessmentDay(day) }}
-            onNotes={() => { setNotice(blankNotice); setAssessmentOpen(true) }} />
-        ) : (
-        <>
-        {!entry.chiefSiteId && !reselecting ? (
-          <p className="patient-hint">先点要治的地方，再点肌肉添加项目</p>
-        ) : null}
-        {!entry.chiefSiteId || reselecting ? (
-          <div className="chief-shortcuts" aria-label="主诉位置">
-            {["knee", "shoulder", "lumbar", "neck"].flatMap((id) =>
-              (hasSides(targetById(id)) ? ["left", "right"] : [null]).map((side) => (
-                <button type="button" key={`${id}:${side}`} disabled={pending} onClick={() => onSelect(id, side)}>
-                  {targetTitle(id, side)}
+        {!batchMode && !assessing ? (
+          <>
+            {undo ? (
+              <div className="patient-undo" role="status">
+                <span>{`已去掉 ${targetTitle(undo.item.targetId, undo.item.side)}`}</span>
+                <button type="button" className="patient-undo-btn" disabled={pending} onClick={undoRemove}>
+                  撤销
                 </button>
-              )),
-            )}
-          </div>
+              </div>
+            ) : undoBar}
+            {!choosingChief ? (
+              <div className="patient-actions">
+                {/* 一个「加项」进面板：顶上是说一句，往下是搜名单，不再分两个按钮。 */}
+                <button
+                  type="button"
+                  className={entry.items.length && !solo ? "secondary" : "primary"}
+                  disabled={pending}
+                  onClick={openListPicker}
+                >
+                  <Icon name="add" />加项
+                </button>
+                {entry.items?.length > 0 && !solo ? (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={pending}
+                    onClick={() => {
+                      setNotice(blankNotice)
+                      closeSheets()
+                      setAssignOpen(true)
+                    }}
+                  >
+                    全部派给
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </>
         ) : null}
-        {addMode === "equipment" && entry.chiefSiteId ? (
-          <p className="patient-hint is-mode">点人体部位，选择设备或动作</p>
-        ) : addMode === "manual" && entry.chiefSiteId && !pickedItem ? (
-          <p className="patient-hint">点肌肉加一项，或用「多选」一起安排</p>
-        ) : null}
-        {pickedItem && !modelTucked && !reselecting && addMode === "manual" ? (
-          <section className="body-picked" aria-label="选中项目">
-            <div>
-              <strong>{pickedIndex + 1} · {targetTitle(pickedItem.targetId, pickedItem.side)}</strong>
-              <span>{isEquipmentItem(pickedItem) ? pickedItem.equipmentSummary : `${techniqueLabel(pickedItem.technique)} · ${doseLabel(pickedItem.technique, pickedItem.dose)}`}</span>
-            </div>
-            <div>
-              <button type="button" onClick={() => openItem(pickedItem.id)}>参数</button>
-              <button type="button" onClick={() => openItem(pickedItem.id, true)}>{pickedItem.problem ? "查看反馈" : "带教"}</button>
-              {!solo ? <button type="button" onClick={() => setItemAssignId(pickedItem.id)}>{pickedItem.assigneeName || "派给"}</button> : null}
-              {!pickedItem.startedAt && !pickedItem.done && !pickedItem.problem ? (
-                <button type="button" className="body-remove" disabled={pending} onClick={() => removeWithUndo(pickedItem.id)}>移除</button>
-              ) : null}
-            </div>
-          </section>
-        ) : null}
-        <PlanList
-          items={entry.items || []}
-          currentIndex={firstUndone}
-          solo={solo}
-          todayMarks={publicDemo ? [] : entry.todayMarks}
-          inspectId={inspectNames.length ? inspect : null}
-          onInspect={beginInspect}
-          onToggle={(item) =>
-            mutate(() => withVersion((v) => api.patchItem(entryId, item.id, { done: !item.done }, v)), {
-              fail: "未能保存",
-            })
-          }
-          onAssign={(item) => {
-            setNotice(blankNotice)
-            closeSheets()
-            setItemAssignId(item.id)
-          }}
-          onOpen={(itemId) => openItem(itemId)}
-          onRemove={removeWithUndo}
-          onReorder={(orderedIds) =>
-            mutate(() => withVersion((v) => api.reorder(entryId, orderedIds, v)), { fail: "未能保存" })
-          }
-        />
-        <EntryPairings
-          entry={entry}
-          pairings={pairings}
-          pending={pending}
-          compact
-          onPickWork={addWorkItem}
-          onMore={openListPicker}
-        />
-        {chiefMarkTarget && !publicDemo ? (
-          <button type="button" className="today-gear body-today" disabled={pending} onClick={() => setMarkOpen(true)}>
-            记今天 · {chiefTitle}
-          </button>
-        ) : null}
-        </>
-        )}
       </div>
-      {!batchMode && !assessing ? (
-        <>
-        {undo ? (
-          <div className="patient-undo" role="status">
-            <span>{`已去掉 ${targetTitle(undo.item.targetId, undo.item.side)}`}</span>
-            <button type="button" className="patient-undo-btn" disabled={pending} onClick={undoRemove}>
-              撤销
-            </button>
-          </div>
-        ) : undoBar}
-        <div className="patient-actions">
-          {/* 一个「加项」进面板：顶上是说一句，往下是搜名单，不再分两个按钮。 */}
-          <button
-            type="button"
-            className={(entry.items?.length || 0) === 0 ? "primary" : "secondary"}
-            disabled={pending}
-            onClick={openListPicker}
-          >
-            加项
-          </button>
-          {entry.items?.length > 0 && !solo ? (
-            <button
-              type="button"
-              className="primary"
-              disabled={pending}
-              onClick={() => {
-                setNotice(blankNotice)
-                closeSheets()
-                setAssignOpen(true)
-              }}
-            >
-              全部派给
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="secondary"
-            disabled={pending}
-            onClick={() => {
-              setNotice(blankNotice)
-              closeSheets()
-              setMoreOpen(true)
-            }}
-          >
-            更多
-          </button>
-        </div>
-        </>
-      ) : null}
 
       {spotTarget && assessing ? (
         <SpotEditor entry={entry} day={assessmentDay} target={spotTarget} pending={pending} notice={notice}
@@ -1455,147 +1454,153 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
       {moreOpen ? (
         <Sheet title="更多" onClose={() => setMoreOpen(false)}>
           <Notice notice={notice} />
-          <WorkflowControls key={entry.id} entry={entry} pending={pending} onSave={(input) => mutate(() => api.configureWorkflow(entryId, { ...input, expectedVersion: entryVersionRef.current }), { success: "执行安排已保存" })} />
-          {!publicDemo ? (
-            <button
-              type="button"
-              className="secondary"
-              aria-label="评估笔记"
-              disabled={pending}
-              onClick={() => {
-                setNotice(blankNotice)
-                setMoreOpen(false)
-                setAssessmentOpen(true)
-              }}
-            >
-              评估笔记
-              {assessmentDraftRef.current ? <small> · 草稿</small> : null}
-            </button>
-          ) : null}
-          {entry.items?.length > 0 ? (
-            <button
-              type="button"
-              className="secondary"
-              disabled={pending}
-              onClick={() => {
-                setMoreOpen(false)
-                setTemplateName(focusName)
-                setTemplateShortName("")
-                setSaveTmplOpen(true)
-              }}
-            >
-              存为模板
-            </button>
-          ) : null}
-          {templates.length ? (
-            <button
-              type="button"
-              className="secondary"
-              disabled={pending}
-              onClick={() => {
-                setMoreOpen(false)
-                setApplyTmplOpen(true)
-              }}
-            >
-              套用模板
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="secondary"
-            disabled={pending}
-            onClick={() => {
-              setMoreOpen(false)
-              setNoteText(entry.note || "")
-              setNoteOpen(true)
-            }}
-          >
-            备注
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            disabled={pending}
-            onClick={() => {
-              setMoreOpen(false)
-              setHistoryOpen(true)
-            }}
-          >
-            来过几次
-          </button>
-          <form className="patient-add" onSubmit={submitCondition}>
-            <input
-              value={conditionName}
-              onChange={(event) => setConditionName(event.target.value)}
-              placeholder="病症名称"
-              aria-label="病症名称"
-              enterKeyHint="done"
-            />
-            <button type="submit" className="secondary" disabled={pending}>
-              再加一条病症
-            </button>
-          </form>
-          {(entry.conditions || [])
-            .filter((condition) => !(entry.conditionIds || []).includes(condition.id) && condition.items?.length)
-            .map((condition) => (
+          <div className="patient-options">
+            <details>
+              <summary>执行安排</summary>
+              <WorkflowControls key={entry.id} entry={entry} pending={pending} onSave={(input) => mutate(() => api.configureWorkflow(entryId, { ...input, expectedVersion: entryVersionRef.current }), { success: "执行安排已保存" })} />
+            </details>
+            {chiefMarkTarget && !publicDemo ? (
+              <button type="button" className="secondary" disabled={pending} onClick={() => { setMoreOpen(false); setMarkOpen(true) }}>
+                记今天 · {chiefTitle}
+              </button>
+            ) : null}
+            {!publicDemo ? (
               <button
-                key={condition.id}
+                type="button"
+                className="secondary"
+                aria-label="评估笔记"
+                disabled={pending}
+                onClick={() => {
+                  setNotice(blankNotice)
+                  setMoreOpen(false)
+                  setAssessmentOpen(true)
+                }}
+              >
+                评估笔记
+                {assessmentDraftRef.current ? <small> · 草稿</small> : null}
+              </button>
+            ) : null}
+            {entry.items?.length > 0 ? (
+              <button
                 type="button"
                 className="secondary"
                 disabled={pending}
-                onClick={() => mutate(() => api.includeCondition(entryId, condition.id))}
+                onClick={() => {
+                  setMoreOpen(false)
+                  setTemplateName(focusName)
+                  setTemplateShortName("")
+                  setSaveTmplOpen(true)
+                }}
               >
-                {`把「${condition.name}」加入今天`}
+                存为模板
               </button>
-            ))}
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              setMoreOpen(false)
-              const ids = entry.conditionIds || []
-              if (ids.length === 1) setCopyConditionId(ids[0])
-              setCopyMode("archive")
-              setCopyOpen(true)
-            }}
-          >
-            复制
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            disabled={pending}
-            onClick={() => {
+            ) : null}
+            {templates.length ? (
+              <button
+                type="button"
+                className="secondary"
+                disabled={pending}
+                onClick={() => {
+                  setMoreOpen(false)
+                  setApplyTmplOpen(true)
+                }}
+              >
+                套用模板
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="secondary"
+              disabled={pending}
+              onClick={() => {
+                setMoreOpen(false)
+                setNoteText(entry.note || "")
+                setNoteOpen(true)
+              }}
+            >
+              备注
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={pending}
+              onClick={() => {
+                setMoreOpen(false)
+                setHistoryOpen(true)
+              }}
+            >
+              来过几次
+            </button>
+            <details>
+              <summary>再加一条病症</summary>
+              <form className="patient-add" onSubmit={submitCondition}>
+                <input
+                  value={conditionName}
+                  onChange={(event) => setConditionName(event.target.value)}
+                  placeholder="病症名称"
+                  aria-label="病症名称"
+                  enterKeyHint="done"
+                />
+                <button type="submit" className="secondary" disabled={pending}>
+                  再加一条病症
+                </button>
+              </form>
+            </details>
+            {(entry.conditions || [])
+              .filter((condition) => !(entry.conditionIds || []).includes(condition.id) && condition.items?.length)
+              .map((condition) => (
+                <button
+                  key={condition.id}
+                  type="button"
+                  className="secondary"
+                  disabled={pending}
+                  onClick={() => mutate(() => api.includeCondition(entryId, condition.id))}
+                >
+                  {`把「${condition.name}」加入今天`}
+                </button>
+              ))}
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setMoreOpen(false)
+                const ids = entry.conditionIds || []
+                if (ids.length === 1) setCopyConditionId(ids[0])
+                setCopyMode("archive")
+                setCopyOpen(true)
+              }}
+            >
+              复制
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={pending}
+              onClick={() => {
+                setMoreOpen(false)
+                setRenameText(entry.patientName || "")
+                setRenameCode(entry.patientCode || "")
+                setRenameOpen(true)
+              }}
+            >
+              改姓名
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={pending}
+              onClick={() => {
+                setMoreOpen(false)
+                setManageOpen(true)
+              }}
+            >
+              档案
+            </button>
+            <button type="button" className="secondary patient-remove" disabled={pending} onClick={() => {
               setMoreOpen(false)
               dropToday()
-            }}
-          >
-            从今日单拿掉
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            disabled={pending}
-            onClick={() => {
-              setMoreOpen(false)
-              setRenameText(entry.patientName || "")
-              setRenameCode(entry.patientCode || "")
-              setRenameOpen(true)
-            }}
-          >
-            改姓名
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            disabled={pending}
-            onClick={() => {
-              setMoreOpen(false)
-              setManageOpen(true)
-            }}
-          >
-            档案
-          </button>
+            }}>从今日单拿掉</button>
+          </div>
           <button type="button" className="secondary" onClick={() => setMoreOpen(false)}>
             收起
           </button>
@@ -1685,18 +1690,18 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
             <details className="patient-instructions-details">
               <summary>记今天 · 给执行者的提醒</summary>
               <TodayMarkEditor
-              key={`${bodyGroup.targetId}:${bodyGroup.side || "mid"}`}
-              mark={findTodayMark(entry.todayMarks, bodyGroup.targetId, bodyGroup.side)}
-              target={{ targetId: bodyGroup.targetId, side: bodyGroup.side || null }}
-              pending={pending}
-              onSave={(draft) => mutate(
-                () => withVersion((v) => api.setTodayMark(entryId, {
-                  targetId: bodyGroup.targetId,
-                  side: bodyGroup.side,
-                  ...draft,
-                }, v)),
-                { success: "已记下今天", fail: "未能保存" },
-              )}
+                key={`${bodyGroup.targetId}:${bodyGroup.side || "mid"}`}
+                mark={findTodayMark(entry.todayMarks, bodyGroup.targetId, bodyGroup.side)}
+                target={{ targetId: bodyGroup.targetId, side: bodyGroup.side || null }}
+                pending={pending}
+                onSave={(draft) => mutate(
+                  () => withVersion((v) => api.setTodayMark(entryId, {
+                    targetId: bodyGroup.targetId,
+                    side: bodyGroup.side,
+                    ...draft,
+                  }, v)),
+                  { success: "已记下今天", fail: "未能保存" },
+                )}
               />
             </details>
           )}
@@ -1863,203 +1868,217 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
               success: patch.problem === "" ? "已恢复执行" : "操作说明已保存",
             })}
           />
-          <p className="patient-label">手法</p>
-          <div className="patient-techniques">
-            {TECHNIQUES.map((technique) => (
-              <button
-                type="button"
-                key={technique.id}
-                className={activeItem.technique === technique.id ? "patient-choice is-on" : "patient-choice"}
-                aria-pressed={activeItem.technique === technique.id}
-                disabled={pending}
-                onClick={() => {
-                  if (activeItem.technique === technique.id) return
-                  // 换进/换出器械时剂量会重置成默认组次：明说，别让 12 分钟悄悄变 3组×10次。
-                  const crossesEquipment =
-                    activeItem.technique === "equipment" || technique.id === "equipment"
-                  mutate(
-                    () => withVersion((v) => api.patchItem(entryId, activeItem.id, { technique: technique.id }, v)),
-                    {
-                      fail: "未能保存",
-                      ...(crossesEquipment ? { success: "剂量已按新手法重置，看一眼再走" } : {}),
-                    },
-                  )
-                }}
-              >
-                {technique.label}
-              </button>
-            ))}
-          </div>
-          <p className="patient-label">方向</p>
-          <div className="patient-directions">
-            {DIRECTIONS.map((direction) => (
-              <button
-                type="button"
-                key={direction.id}
-                className={activeItem.direction === direction.id ? "patient-choice is-on" : "patient-choice"}
-                aria-pressed={activeItem.direction === direction.id}
-                disabled={pending}
-                onClick={() => {
-                  if (activeItem.direction === direction.id) return
-                  mutate(
-                    () => withVersion((v) => api.patchItem(entryId, activeItem.id, { direction: direction.id }, v)),
-                    { fail: "未能保存" },
-                  )
-                }}
-              >
-                {direction.label}
-              </button>
-            ))}
-          </div>
-          {hasSides(targetById(activeItem.targetId)) ? (
+          {teachingId !== activeItem.id ? (
             <>
-              <p className="patient-label">侧别</p>
-              <div className="patient-directions">
-                {["left", "right"].map((side) => (
+              <p className="patient-label">手法</p>
+              <div className="patient-techniques">
+                {TECHNIQUES.map((technique) => (
                   <button
                     type="button"
-                    key={side}
-                    className={activeItem.side === side ? "patient-choice is-on" : "patient-choice"}
-                    aria-pressed={activeItem.side === side}
+                    key={technique.id}
+                    className={activeItem.technique === technique.id ? "patient-choice is-on" : "patient-choice"}
+                    aria-pressed={activeItem.technique === technique.id}
                     disabled={pending}
                     onClick={() => {
-                      if (activeItem.side === side) return
+                      if (activeItem.technique === technique.id) return
+                      // 换进/换出器械时剂量会重置成默认组次：明说，别让 12 分钟悄悄变 3组×10次。
+                      const crossesEquipment =
+                    activeItem.technique === "equipment" || technique.id === "equipment"
                       mutate(
-                        () => withVersion((v) => api.patchItem(entryId, activeItem.id, { side }, v)),
+                        () => withVersion((v) => api.patchItem(entryId, activeItem.id, { technique: technique.id }, v)),
+                        {
+                          fail: "未能保存",
+                          ...(crossesEquipment ? { success: "剂量已按新手法重置，看一眼再走" } : {}),
+                        },
+                      )
+                    }}
+                  >
+                    {technique.label}
+                  </button>
+                ))}
+              </div>
+              <p className="patient-label">方向</p>
+              <div className="patient-directions">
+                {DIRECTIONS.map((direction) => (
+                  <button
+                    type="button"
+                    key={direction.id}
+                    className={activeItem.direction === direction.id ? "patient-choice is-on" : "patient-choice"}
+                    aria-pressed={activeItem.direction === direction.id}
+                    disabled={pending}
+                    onClick={() => {
+                      if (activeItem.direction === direction.id) return
+                      mutate(
+                        () => withVersion((v) => api.patchItem(entryId, activeItem.id, { direction: direction.id }, v)),
                         { fail: "未能保存" },
                       )
                     }}
                   >
-                    {side === "left" ? "左" : "右"}
+                    {direction.label}
                   </button>
                 ))}
               </div>
-            </>
-          ) : null}
-          {showActiveDose ? (
-            <>
-          <p className="patient-label">剂量</p>
-          <div className="patient-stack">
-            {activeItem.technique === "equipment" ? (
-              <>
-                <DoseControl
-                  label="组"
-                  value={numeric(activeItem.dose?.sets, 1)}
-                  minusLabel="减少组数"
-                  plusLabel="增加组数"
+              {hasSides(targetById(activeItem.targetId)) ? (
+                <>
+                  <p className="patient-label">侧别</p>
+                  <div className="patient-directions">
+                    {["left", "right"].map((side) => (
+                      <button
+                        type="button"
+                        key={side}
+                        className={activeItem.side === side ? "patient-choice is-on" : "patient-choice"}
+                        aria-pressed={activeItem.side === side}
+                        disabled={pending}
+                        onClick={() => {
+                          if (activeItem.side === side) return
+                          mutate(
+                            () => withVersion((v) => api.patchItem(entryId, activeItem.id, { side }, v)),
+                            { fail: "未能保存" },
+                          )
+                        }}
+                      >
+                        {side === "left" ? "左" : "右"}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+              {showActiveDose ? (
+                <>
+                  <p className="patient-label">剂量</p>
+                  <div className="patient-stack">
+                    {activeItem.technique === "equipment" ? (
+                      <>
+                        <DoseControl
+                          label="组"
+                          value={numeric(activeItem.dose?.sets, 1)}
+                          minusLabel="减少组数"
+                          plusLabel="增加组数"
+                          pending={pending}
+                          onCommit={(delta) => {
+                            const sets = numeric(activeItem.dose?.sets, 1)
+                            const reps = numeric(activeItem.dose?.reps, 1)
+                            const next = Math.max(1, sets + delta)
+                            if (next === sets) return
+                            mutate(
+                              () =>
+                                withVersion((v) =>
+                                  api.patchItem(entryId, activeItem.id, { dose: { sets: next, reps } }, v),
+                                ),
+                              { fail: "未能保存" },
+                            )
+                          }}
+                        />
+                        <DoseControl
+                          label="次"
+                          value={numeric(activeItem.dose?.reps, 1)}
+                          minusLabel="减少次数"
+                          plusLabel="增加次数"
+                          pending={pending}
+                          onCommit={(delta) => {
+                            const sets = numeric(activeItem.dose?.sets, 1)
+                            const reps = numeric(activeItem.dose?.reps, 1)
+                            const next = Math.max(1, reps + delta)
+                            if (next === reps) return
+                            mutate(
+                              () =>
+                                withVersion((v) =>
+                                  api.patchItem(entryId, activeItem.id, { dose: { sets, reps: next } }, v),
+                                ),
+                              { fail: "未能保存" },
+                            )
+                          }}
+                        />
+                      </>
+                    ) : (
+                      <DoseControl
+                        label="分钟"
+                        value={numeric(activeItem.dose?.minutes, 1)}
+                        minusLabel="减少分钟"
+                        plusLabel="增加分钟"
+                        pending={pending}
+                        onCommit={(delta) => {
+                          const minutes = numeric(activeItem.dose?.minutes, 1)
+                          const next = Math.max(1, minutes + delta)
+                          if (next === minutes) return
+                          mutate(
+                            () => withVersion((v) => api.patchItem(entryId, activeItem.id, { dose: { minutes: next } }, v)),
+                            { fail: "未能保存" },
+                          )
+                        }}
+                      />
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="patient-equipment-dose-note">设备参数在下方设置。</p>
+              )}
+              {!solo ? (
+                <>
+                  <p className="patient-label">派给谁</p>
+                  <div className="patient-stack patient-assignee-options">
+                    {staff.map((person) => (
+                      <button
+                        type="button"
+                        key={person.id}
+                        className={activeItem.assigneeId === person.id ? "patient-choice is-on" : "patient-choice"}
+                        aria-pressed={activeItem.assigneeId === person.id}
+                        disabled={pending}
+                        onClick={() => {
+                          if (activeItem.assigneeId === person.id) return
+                          mutate(
+                            () => withVersion((v) => api.patchItem(entryId, activeItem.id, { assigneeId: person.id }, v)),
+                            { fail: "未能保存" },
+                          )
+                        }}
+                      >
+                        {personLabel(person)}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+              {!publicDemo && activeMarkTarget ? (
+                <details
+                  className="patient-instructions-details"
+                  open={Boolean(findTodayMark(entry.todayMarks, activeMarkTarget.targetId, activeMarkTarget.side)) || undefined}
+                >
+                  <summary>今天：疼痛与限制</summary>
+                  <TodayMarkEditor
+                    key={`${activeMarkTarget.targetId}:${activeMarkTarget.side || "mid"}`}
+                    mark={findTodayMark(entry.todayMarks, activeMarkTarget.targetId, activeMarkTarget.side)}
+                    target={activeMarkTarget}
+                    pending={pending}
+                    onSave={(draft) => mutate(
+                      () => withVersion((v) => api.setTodayMark(entryId, { ...activeMarkTarget, ...draft }, v)),
+                      { success: "已记下今天", fail: "未能保存" },
+                    )}
+                  />
+                </details>
+              ) : null}
+              {activeEquipment ? (
+                <EquipmentEditor
+                  key={activeEquipmentEditorKey}
+                  item={activeItem}
+                  type={activeEquipmentType}
+                  units={equipmentUnits}
+                  linkedTitles={activeLinkedTitles}
                   pending={pending}
-                  onCommit={(delta) => {
-                    const sets = numeric(activeItem.dose?.sets, 1)
-                    const reps = numeric(activeItem.dose?.reps, 1)
-                    const next = Math.max(1, sets + delta)
-                    if (next === sets) return
-                    mutate(
-                      () =>
-                        withVersion((v) =>
-                          api.patchItem(entryId, activeItem.id, { dose: { sets: next, reps } }, v),
-                        ),
-                      { fail: "未能保存" },
-                    )
-                  }}
+                  savedDraft={equipmentDraftsRef.current.get(activeItem.id)}
+                  onDraftChange={(values) => keepEquipmentDraft(activeItem.id, values)}
+                  onSaveParameters={saveActiveEquipmentParameters}
+                  onSelectUnit={selectActiveEquipmentUnit}
+                  onSetStarted={setActiveEquipmentStarted}
+                  onRequestReplace={requestEquipmentReplace}
                 />
-                <DoseControl
-                  label="次"
-                  value={numeric(activeItem.dose?.reps, 1)}
-                  minusLabel="减少次数"
-                  plusLabel="增加次数"
-                  pending={pending}
-                  onCommit={(delta) => {
-                    const sets = numeric(activeItem.dose?.sets, 1)
-                    const reps = numeric(activeItem.dose?.reps, 1)
-                    const next = Math.max(1, reps + delta)
-                    if (next === reps) return
-                    mutate(
-                      () =>
-                        withVersion((v) =>
-                          api.patchItem(entryId, activeItem.id, { dose: { sets, reps: next } }, v),
-                        ),
-                      { fail: "未能保存" },
-                    )
-                  }}
-                />
-              </>
-            ) : (
-              <DoseControl
-                label="分钟"
-                value={numeric(activeItem.dose?.minutes, 1)}
-                minusLabel="减少分钟"
-                plusLabel="增加分钟"
-                pending={pending}
-                onCommit={(delta) => {
-                  const minutes = numeric(activeItem.dose?.minutes, 1)
-                  const next = Math.max(1, minutes + delta)
-                  if (next === minutes) return
-                  mutate(
-                    () => withVersion((v) => api.patchItem(entryId, activeItem.id, { dose: { minutes: next } }, v)),
-                    { fail: "未能保存" },
-                  )
-                }}
-              />
-            )}
-          </div>
+              ) : null}
+              {!activeItem.startedAt && !activeItem.done && !activeItem.problem ? (
+                <button type="button" className="patient-remove" disabled={pending} onClick={() => {
+                  setActiveItemId(null)
+                  removeWithUndo(activeItem.id)
+                }}>移除这一项</button>
+              ) : null}
             </>
-          ) : (
-            <p className="patient-equipment-dose-note">设备参数在下方设置。</p>
-          )}
-          <p className="patient-label">派给谁</p>
-          <div className="patient-stack">
-            {staff.map((person) => (
-              <button
-                type="button"
-                key={person.id}
-                className={activeItem.assigneeId === person.id ? "patient-choice is-on" : "patient-choice"}
-                aria-pressed={activeItem.assigneeId === person.id}
-                disabled={pending}
-                onClick={() => {
-                  if (activeItem.assigneeId === person.id) return
-                  mutate(
-                    () => withVersion((v) => api.patchItem(entryId, activeItem.id, { assigneeId: person.id }, v)),
-                    { fail: "未能保存" },
-                  )
-                }}
-              >
-                {personLabel(person)}
-              </button>
-            ))}
-          </div>
-          {!publicDemo && activeMarkTarget ? (
-            <details
-              className="patient-instructions-details"
-              open={Boolean(findTodayMark(entry.todayMarks, activeMarkTarget.targetId, activeMarkTarget.side)) || undefined}
-            >
-              <summary>今天：疼痛与限制</summary>
-              <TodayMarkEditor
-                key={`${activeMarkTarget.targetId}:${activeMarkTarget.side || "mid"}`}
-                mark={findTodayMark(entry.todayMarks, activeMarkTarget.targetId, activeMarkTarget.side)}
-                target={activeMarkTarget}
-                pending={pending}
-                onSave={(draft) => mutate(
-                  () => withVersion((v) => api.setTodayMark(entryId, { ...activeMarkTarget, ...draft }, v)),
-                  { success: "已记下今天", fail: "未能保存" },
-                )}
-              />
-            </details>
-          ) : null}
-          {activeEquipment ? (
-            <EquipmentEditor
-              key={activeEquipmentEditorKey}
-              item={activeItem}
-              type={activeEquipmentType}
-              units={equipmentUnits}
-              linkedTitles={activeLinkedTitles}
-              pending={pending}
-              savedDraft={equipmentDraftsRef.current.get(activeItem.id)}
-              onDraftChange={(values) => keepEquipmentDraft(activeItem.id, values)}
-              onSaveParameters={saveActiveEquipmentParameters}
-              onSelectUnit={selectActiveEquipmentUnit}
-              onSetStarted={setActiveEquipmentStarted}
-              onRequestReplace={requestEquipmentReplace}
-            />
           ) : null}
           <button type="button" className="secondary" onClick={() => setActiveItemId(null)}>
             收起
@@ -2111,16 +2130,16 @@ export function PatientDay({ entryId, initial, pulse, live = true, onBack, authM
             {patients
               .filter((patient) => patient.id !== entry.patientId && !patient.archived)
               .map((patient) => (
-              <button
-                type="button"
-                key={patient.id}
-                className={copyPatientId === patient.id ? "patient-choice is-on" : "patient-choice"}
-                aria-pressed={copyPatientId === patient.id}
-                onClick={() => setCopyPatientId(patient.id)}
-              >
-                {patientTitle(patient.name, patient.tag)}
-              </button>
-            ))}
+                <button
+                  type="button"
+                  key={patient.id}
+                  className={copyPatientId === patient.id ? "patient-choice is-on" : "patient-choice"}
+                  aria-pressed={copyPatientId === patient.id}
+                  onClick={() => setCopyPatientId(patient.id)}
+                >
+                  {patientTitle(patient.name, patient.tag)}
+                </button>
+              ))}
           </div>
           <button type="button" className="primary" disabled={pending} onClick={submitCopy}>
             复制

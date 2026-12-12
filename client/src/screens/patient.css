@@ -10,12 +10,6 @@
   color: var(--ink);
 }
 
-.patient-day button,
-.patient-day input {
-  font: inherit;
-  color: inherit;
-}
-
 .patient-day button {
   cursor: pointer;
   touch-action: manipulation;
@@ -61,14 +55,8 @@
 
 .patient-chip.is-on {
   background: var(--accent);
-  color: var(--bg);
+  color: white;
   box-shadow: none;
-}
-
-.patient-conditions {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 18px;
 }
 
 .patient-status {
@@ -101,7 +89,7 @@
   font-size: 15px;
 }
 
-/* 收起人体：清单占回整个下半屏，只留一条要治哪里的横幅。 */
+/* 收起人体：清单占满工作区，保留进度和展开入口。 */
 .patient-stage.is-tucked {
   height: auto;
   flex: 0 0 auto;
@@ -191,15 +179,6 @@
   font-size: 18px;
 }
 
-/* 主诉行带「记今天」：人体不可用或还没项目时也能录当天情况。 */
-.patient-chief-line {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
 .patient-lower {
   flex: 1 1 auto;
   min-height: 0;
@@ -220,7 +199,7 @@
 }
 
 .patient-notice.is-ok {
-  color: var(--accent);
+  color: var(--action);
 }
 
 .patient-pairings {
@@ -263,17 +242,16 @@
   border-radius: 999px;
   background: var(--card);
   box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--accent);
+  color: var(--action);
   font-size: 15px;
 }
 
 .patient-items {
   list-style: none;
   margin: 0;
-  padding: 8px 16px 12px;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .patient-items.is-dragging {
@@ -285,9 +263,8 @@
   display: block;
   width: 100%;
   overflow: hidden;
-  border-radius: 16px;
   background: var(--danger);
-  color: var(--bg);
+  color: white;
 }
 
 .patient-row-delete {
@@ -303,24 +280,48 @@
 .patient-row-main {
   position: relative;
   z-index: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 44px;
-  gap: 8px;
-  align-items: stretch;
+  display: flex;
+  gap: 4px;
+  align-items: center;
   width: 100%;
-  min-height: 84px;
-  padding: 10px 8px 10px 12px;
+  min-height: 76px;
+  padding: 10px calc(var(--gutter) - 10px);
   background: var(--card);
   color: var(--ink);
-  border-radius: 16px;
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 -1px var(--line);
   touch-action: pan-y;
   user-select: none;
 }
 
-.patient-row.is-done .patient-row-main {
-  background: #f3efe6;
+.patient-row.is-done .patient-target { color: var(--muted); }
+.patient-row-main :is(.patient-teach, .patient-who, .patient-done, .patient-handle) {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  background: none;
+  border-radius: 10px;
+  padding: 0;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
 }
+.patient-row-main .patient-teach { color: var(--action); font-weight: 500; }
+.patient-row-main .patient-who { gap: 3px; color: var(--ink-2); max-width: min(21vw, 95px); }
+.patient-row-main .patient-who span { overflow: hidden; text-overflow: ellipsis; }
+.patient-row-main .patient-who svg { color: var(--soft); }
+.patient-row-main .patient-done svg {
+  width: 25px; height: 25px;
+  border-radius: 50%;
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1.5px var(--soft);
+  padding: 4px;
+}
+.patient-row-main .patient-done.is-done svg { background: var(--success); color: var(--card); box-shadow: none; }
+.patient-row-main .patient-handle { touch-action: none; cursor: grab; align-self: stretch; }
+.patient-row-main .patient-handle:active { cursor: grabbing; background: var(--press); }
 
 .patient-row.is-dragging {
   z-index: 2;
@@ -332,36 +333,47 @@
 
 .patient-row-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
 }
 
 .patient-index {
-  flex: none;
-  min-width: 1.2em;
-  font-size: 22px;
-  color: var(--muted);
+  display: grid;
+  place-content: center;
+  min-width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 14px;
+  color: var(--action);
+  font-weight: 600;
+  background: var(--accent-bg);
 }
+.body-picked .patient-index { color: white; background: var(--accent); }
+.is-done .patient-index { color: var(--muted); background: var(--card-2); }
 
 .patient-target {
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
   min-width: 0;
-  font-size: 22px;
+  font-size: 17px;
   font-weight: 600;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
-.patient-row-copy { grid-column: 1 / -1; min-width: 0; }
-.patient-row-main > .patient-done { grid-column: 2; }
-.patient-row-main > .patient-handle { grid-column: 3; }
-.patient-row-main > .patient-who { justify-self: start; }
+.patient-row-copy { flex: 1; min-width: 0; cursor: pointer; }
 
 .patient-meta {
   margin: 2px 0 0;
   color: var(--muted);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 /* 行内完成前也能看到今天的一句话（不只在执行卡里）。 */
@@ -371,19 +383,6 @@
   font-size: 14px;
   font-weight: 700;
   line-height: 1.35;
-}
-
-.patient-done {
-  align-self: center;
-  min-width: 88px;
-  min-height: 56px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 14px;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: 18px;
-  white-space: nowrap;
 }
 
 .patient-who {
@@ -451,55 +450,6 @@
   margin-right: 4px;
 }
 
-.patient-done.is-done,
-.patient-done.is-done:disabled {
-  background: #e7efe6;
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px #c9ddd4;
-}
-
-.patient-done:disabled {
-  opacity: 1;
-}
-
-.patient-handle {
-  align-self: stretch;
-  width: 52px;
-  min-width: 52px;
-  min-height: 64px;
-  padding: 0;
-  border: 0;
-  border-radius: 14px;
-  background: #efe8dc;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  touch-action: none;
-}
-
-.patient-handle:active {
-  background: #e2d9c8;
-}
-
-.patient-grip {
-  width: 22px;
-  height: 3px;
-  border-radius: 99px;
-  background: var(--muted-3);
-  box-shadow: 0 -8px 0 var(--muted-3), 0 8px 0 var(--muted-3);
-}
-
-.patient-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: auto;
-  position: sticky;
-  bottom: 0;
-  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-  background: linear-gradient(transparent, var(--bg) 28%);
-}
-
 .patient-day .primary,
 .patient-day .secondary {
   width: 100%;
@@ -530,10 +480,10 @@
 }
 
 .patient-shade {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  z-index: 5;
-  background: rgba(28, 25, 21, 0.28);
+  z-index: 30;
+  background: rgb(13 28 53 / 38%);
   display: flex;
   align-items: flex-end;
 }
@@ -541,31 +491,17 @@
 .patient-sheet {
   width: 100%;
   /* 平板/桌面浏览器上演示时别拉满整屏宽；手机宽度不受影响。 */
-  max-width: 640px;
+  max-width: 510px;
   margin: 0 auto;
   max-height: min(78%, 640px);
   /* 手机浏览器地址栏收放时 % 会跳，dvh 才是稳定的可视高度。 */
-  max-height: min(76dvh, 620px);
+  max-height: min(88dvh, 800px);
   overflow: auto;
   overscroll-behavior: contain;
-  background: var(--bg);
+  background: var(--card);
   border-radius: 22px 22px 0 0;
   padding: 8px 16px calc(24px + env(safe-area-inset-bottom));
-  box-shadow: 0 -8px 30px rgba(28, 25, 21, 0.12);
-}
-
-/* 滚到一半时底部生硬截断：贴着可视区底边的渐变盖住折口，暗示还能滚。
-   注意不能用 absolute——那会贴到两千多像素的内容底端跟着滚走，贴不住可视边。 */
-.patient-sheet::after {
-  content: "";
-  display: block;
-  position: sticky;
-  bottom: 0;
-  left: 0;
-  width: 100%;
-  height: 28px;
-  pointer-events: none;
-  background: linear-gradient(transparent, var(--bg) 78%);
+  box-shadow: 0 -10px 28px rgb(9 25 52 / 8%);
 }
 
 .patient-sheet h2 {
@@ -583,7 +519,7 @@
   width: 40px;
   height: 4px;
   border-radius: 99px;
-  background: #d9d0c0;
+  background: var(--line);
   margin: 4px auto 6px;
 }
 
@@ -608,7 +544,7 @@
 }
 
 .patient-techniques {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .patient-directions {
@@ -617,19 +553,45 @@
 
 .patient-choice {
   border: 0;
-  border-radius: 14px;
-  min-height: 52px;
-  padding: 12px;
-  background: var(--card);
-  box-shadow: inset 0 0 0 1px var(--line);
-  font-size: 18px;
+  border-radius: 10px;
+  min-height: 46px;
+  padding: 10px;
+  background: var(--card-2);
+  font-size: 16px;
+  overflow-wrap: anywhere;
 }
 
 .patient-choice.is-on {
-  background: var(--accent);
-  color: var(--bg);
-  box-shadow: none;
+  background: var(--accent-bg);
+  color: var(--action);
+  box-shadow: inset 0 0 0 1.5px var(--action);
 }
+.patient-assignee-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
+.patient-options { margin: 0 0 14px; }
+.patient-options > .secondary, .patient-options summary, .patient-remove {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  width: 100%;
+  padding: 12px 2px;
+  min-height: 48px;
+  text-align: left;
+  box-shadow: none;
+  cursor: pointer;
+}
+.patient-options > .secondary { display: flex; align-items: center; justify-content: space-between; }
+.patient-options > .secondary:not(.patient-remove)::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid var(--soft);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  margin-right: 6px;
+}
+.patient-remove { color: var(--danger); }
+.patient-sheet > .patient-remove { text-align: center; border: none; margin-bottom: 12px; }
 
 .patient-stepper {
   display: grid;
@@ -687,8 +649,8 @@
 }
 
 .patient-choice.is-last {
-  box-shadow: inset 0 0 0 2px #c45c26;
-  background: var(--danger-bg);
+  color: var(--action);
+  background: var(--accent-bg);
 }
 
 .patient-search {
@@ -755,7 +717,7 @@
 
 .patient-quick-chief {
   font-weight: 700;
-  color: #c45c26;
+  color: var(--action);
   margin: 0 0 6px;
 }
 
@@ -788,35 +750,6 @@
   box-shadow: inset 0 0 0 1px var(--line);
   color: var(--muted);
   font-size: 15px;
-}
-
-.patient-row.is-current .patient-row-main {
-  box-shadow: inset 3px 0 0 #c45c26;
-  background: #fdf6ee;
-}
-
-[data-theme="dark"] .patient-row.is-current .patient-row-main {
-  background: var(--accent-bg);
-  color: var(--ink);
-}
-
-[data-theme="dark"] .patient-row.is-done .patient-row-main {
-  background: var(--card-2);
-}
-
-[data-theme="dark"] .patient-handle {
-  background: var(--card-2);
-}
-
-[data-theme="dark"] .patient-done.is-done,
-[data-theme="dark"] .patient-done.is-done:disabled {
-  background: var(--accent-bg);
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.patient-index {
-  color: #c45c26;
 }
 
 .patient-history {
@@ -890,38 +823,8 @@
   color: var(--danger);
 }
 
-/* 人体下方的加项模式：默认手动，设备模式只多一次选择，不挡原主路径。 */
-.patient-mode-switch {
-  display: inline-grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  align-self: center;
-  margin: 8px 16px 0;
-  padding: 4px;
-  border-radius: 999px;
-  background: var(--card-2);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-
-.patient-mode-btn {
-  min-width: 76px;
-  min-height: 44px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 16px;
-}
-
-.patient-mode-btn.is-on {
-  background: var(--accent);
-  color: var(--bg);
-  box-shadow: 0 1px 3px rgba(28, 25, 21, 0.12);
-}
-
 .patient-hint.is-mode {
-  color: var(--accent);
+  color: var(--action);
   font-size: 16px;
   line-height: 1.4;
 }
@@ -974,7 +877,7 @@
 .patient-equipment-type,
 .patient-equipment-template {
   background: var(--accent);
-  color: var(--bg);
+  color: white;
   box-shadow: none;
   font-weight: 700;
 }
@@ -1042,14 +945,14 @@
 
 .patient-equipment-side {
   margin-left: auto;
-  color: var(--accent);
+  color: var(--action);
   font-size: 15px;
   font-weight: 700;
 }
 
 .patient-equipment-pending {
   margin: 0 0 10px;
-  color: var(--accent);
+  color: var(--action);
   font-size: 15px;
   font-weight: 700;
 }
@@ -1078,7 +981,7 @@
 /* 任务卡里的关联部位单独一行；主 target 仍在标题上，不重复印。 */
 .patient-row-linked {
   margin: 2px 0 0;
-  color: var(--accent);
+  color: var(--action);
   font-size: 14px;
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -1093,7 +996,7 @@
   border: 0;
   border-radius: 999px;
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--action);
   font: inherit;
   font-size: 14px;
   font-weight: 700;
@@ -1221,7 +1124,7 @@
 
 .patient-equipment-unit-choice.is-on {
   background: var(--accent);
-  color: var(--bg);
+  color: white;
   box-shadow: none;
 }
 
@@ -1244,7 +1147,7 @@
 
 .patient-quick-assignee {
   margin: 0 0 6px;
-  color: var(--accent);
+  color: var(--action);
   font-size: 14px;
   font-weight: 700;
 }
@@ -1319,7 +1222,7 @@
   padding: 2px 9px;
   border-radius: 999px;
   background: var(--accent);
-  color: var(--bg);
+  color: white;
   font-size: 13px;
   font-weight: 700;
   line-height: 1.2;
@@ -1350,95 +1253,15 @@
   padding: 9px 12px;
   border-radius: 10px;
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--action);
   font-size: 14px;
   line-height: 1.45;
 }
 
-/* 手机竖屏：任务行和人体同屏。标题在左，手法剂量缩进成子行，按钮留在右侧且不低于 44px。 */
-@media (max-width: 520px) {
-  .patient-day .patient-items {
-    gap: 6px;
-    padding-top: 4px;
-    padding-bottom: 8px;
-  }
-
-  .patient-day .patient-row-main {
-    grid-template-columns: minmax(0, 1fr) auto auto 44px;
-    align-items: center;
-    gap: 6px;
-    min-height: 0;
-    padding: 6px 6px 6px 10px;
-  }
-
-  .patient-day .patient-row-copy {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .patient-day .patient-row-main > .patient-who {
-    grid-column: 2;
-    grid-row: 1;
-    min-width: 52px;
-    min-height: 44px;
-    padding: 0 8px;
-    font-size: 15px;
-  }
-
-  .patient-day .patient-row-main > .patient-done {
-    grid-column: 3;
-    grid-row: 1;
-    min-width: 64px;
-    min-height: 44px;
-    padding: 0 10px;
-    font-size: 16px;
-  }
-
-  .patient-day .patient-row-main > .patient-handle {
-    grid-column: 4;
-    grid-row: 1;
-    align-self: center;
-    width: 44px;
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-  .patient-day .patient-index {
-    font-size: 16px;
-  }
-
-  .patient-day .patient-target {
-    font-size: 17px;
-  }
-
-  .patient-day .patient-meta,
-  .patient-day .patient-row-linked,
-  .patient-day .patient-row-in-use {
-    margin-left: 26px;
-    font-size: 14px;
-    line-height: 1.3;
-  }
-
-  .patient-day .patient-inspect-btn {
-    margin-left: 26px;
-  }
-
-  .patient-day .patient-actions {
-    flex-direction: row;
-    align-items: stretch;
-    gap: 6px;
-    margin-top: 0;
-    padding-top: 8px;
-  }
-
-  .patient-day .patient-actions > .primary,
-  .patient-day .patient-actions > .secondary {
-    width: auto;
-    flex: 1 1 0;
-    min-height: 44px;
-    padding: 8px 6px;
-    font-size: 15px;
-  }
+@media (max-width: 360px) {
+  .patient-row-main { gap: 0; padding-inline: 0; }
+  .patient-row-main .patient-who { max-width: 55px; }
+  .patient-row-main .patient-meta { font-size: 13px; }
 }
 
 .patient-today-tag {
@@ -1537,7 +1360,7 @@
 
 .today-mark-pain button.is-on {
   background: var(--accent);
-  color: var(--bg);
+  color: white;
   box-shadow: none;
   font-weight: 700;
 }
@@ -1571,7 +1394,7 @@
 
 .today-mark-limits button.is-on {
   background: var(--accent);
-  color: var(--bg);
+  color: white;
   box-shadow: none;
 }
 

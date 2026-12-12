@@ -4,12 +4,12 @@ import { formatModelOrder, painForOrder, TODAY_MODEL_LABEL_CAP } from "../../../
 
 // 要治的地方：暖橙。下手：冷色深蓝——橙/蓝是色相加明度双分离，
 // 红绿色弱的眼睛也能分清「哪里要治」和「哪里下手」，不再共用绿系。
-export const CHIEF = 0xe08a4a
-const WORK = 0x2e5fa3
+export const CHIEF = 0xf39438
+const WORK = 0x286ee9
 const WORK_DONE = 0x9aabc4
-export const BONE = 0xeadccb
-export const MUSCLE = 0xa24b38
-const NODE = 0x2f5f73
+export const BONE = 0xf2efea
+export const MUSCLE = 0xa5b7ce
+const NODE = 0x6486a3
 
 // BodyParts3D 正面朝观察者：x<0 是患者右侧，x>0 是患者左侧。
 export function sideOf(point, targetId) {
@@ -27,7 +27,7 @@ export function restingColor(targetId, tissue) {
   const target = targetById(targetId)
   if (!target) return tissue === "bone" ? BONE : MUSCLE
   if (target.kind === "node") return NODE
-  if (target.kind === "site" && tissue === "bone") return 0xd7a07a
+  if (target.kind === "site" && tissue === "bone") return 0xf2d2af
   if (tissue === "bone") return BONE
   return MUSCLE
 }

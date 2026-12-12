@@ -2,6 +2,7 @@ import { useState } from "react"
 import { directionLabel, doseLabel, techniqueLabel } from "@shared/catalog.js"
 import { patientTitle } from "@shared/patients.js"
 import { instructionFields, sideReminder } from "@shared/workflow.js"
+import { Icon } from "../components/Icon.jsx"
 import { LocationTool, TeachingTools } from "./TeachingSheet.jsx"
 
 function textOf(value) {
@@ -48,17 +49,17 @@ function ExecutionTask({ task, current, busy, busyAction = null, locked = false,
             </button>
           </h3>
           {task.bedLabel ? <span className="execution-bed">{task.bedLabel}</span> : null}
-          {onCollapse ? <button type="button" className="today-gear execution-collapse" onClick={onCollapse} aria-expanded="true">收起</button> : null}
-        </div>
-        <div className="execution-status">
           {task.stepNumber > 0 && task.stepCount > 0 ? (
             <span className="execution-step">第 {task.stepNumber}/{task.stepCount} 步</span>
           ) : null}
+          {onCollapse ? <button type="button" className="today-gear execution-collapse" onClick={onCollapse} aria-expanded="true">收起</button> : null}
+        </div>
+        <div className="execution-status">
           {started ? (
             <span className="execution-started">设备使用中{task.startedByName ? ` · 最初开始：${task.startedByName}` : ""}</span>
           ) : null}
-          {started && reason === "使用中" ? null : (
-            <span className={paused ? "execution-paused" : ""}>{paused ? "已暂停 · " : current ? "当前步骤 · " : ""}{reason}</span>
+          {(started && reason === "使用中") || (current && !equipment && canExecute && reason === "现在可以做") ? null : (
+            <span className={paused ? "execution-paused" : ""}>{paused ? "已暂停 · " : ""}{reason}</span>
           )}
         </div>
       </div>
@@ -84,14 +85,14 @@ function ExecutionTask({ task, current, busy, busyAction = null, locked = false,
             </button>
           ) : null}
           <button type="button" className={needsStart ? "secondary" : "primary"} disabled={busy || locked || !canExecute || needsStart} onClick={() => onPatch({ done: true })}>
-            {busyAction === "done" ? "正在完成…" : "完成并下一步"}
+            {busyAction === "done" ? "正在完成…" : <><Icon name="check" size={19} />完成并下一步</>}
           </button>
           {started ? (
             <button type="button" className="secondary" disabled={busy || locked} onClick={() => onPatch({ started: false })}>
               {busyAction === "stop" ? "正在结束…" : "结束设备"}
             </button>
           ) : null}
-          <button type="button" className="secondary" aria-expanded={report} disabled={busy || locked} onClick={() => setReport(!report)}>遇到问题</button>
+          <button type="button" className="secondary" aria-expanded={report} disabled={busy || locked} onClick={() => setReport(!report)}><Icon name="flag" size={17} />遇到问题</button>
         </div>
         {report ? (
           <form className="execution-report" onSubmit={async (event) => {

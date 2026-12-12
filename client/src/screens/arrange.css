@@ -12,16 +12,41 @@
 }
 
 .arrange-sheet .today-command-heading > div { flex: 1; min-width: 0; }
-.arrange-sheet h2 { font-size: 22px; }
+.arrange-sheet h2 { font-size: 21px; }
 .arrange-sheet .muted { margin: 2px 0 0; }
-.arrange-sheet .today-gear { font-size: 15px; color: var(--ink-list); }
-.arrange-sheet .today-command-patient { padding: 10px 12px; gap: 6px; }
-.arrange-sheet .today-command-patient strong { font-size: 18px; }
-.arrange-sheet .today-command-patient.is-new { grid-template-columns: minmax(0, 1fr); }
-.arrange-create { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.arrange-create > .primary { font-size: 16px; width: auto; }
+.arrange-sheet .today-gear { font-size: 15px; font-weight: 500; color: var(--action); }
+.arrange-sheet .arrange-close { color: var(--muted); margin-right: -10px; min-width: 44px; }
+.arrange-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--card-2);
+  border-radius: 12px;
+  color: var(--muted);
+  padding: 0 12px;
+}
+.arrange-search .today-search { min-height: 48px; color: var(--ink); background: none; padding: 0; border: 0; min-width: 0; }
+.arrange-search .today-search:focus { outline: none; }
+.arrange-search:focus-within { box-shadow: inset 0 0 0 1.5px var(--action); }
+.arrange-search svg { flex: none; }
+.arrange-sheet .today-command-patients { gap: 0; margin-top: 14px; }
+.arrange-sheet .today-command-patient {
+  padding: 12px 2px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  border-radius: 0;
+  box-shadow: none;
+  border-bottom: 1px solid var(--line);
+}
+.arrange-sheet .today-command-patient > svg { grid-column: 3; color: var(--soft); }
+.arrange-sheet .today-command-patient strong { font-size: 17px; color: var(--ink); font-weight: 600; }
+.arrange-sheet .today-command-patient.is-new { grid-template-columns: minmax(0, 1fr) auto; border: 0; }
+.arrange-sheet .today-command-patient.is-new strong { color: var(--action); }
+.arrange-sheet .today-command-patient-state { font-size: 14px; font-weight: 400; color: var(--muted); background: none; }
+.arrange-create { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.arrange-sheet .arrange-create > .primary { font-size: 16px; width: auto; padding-inline: 16px; }
 .arrange-create .today-command-patient > span { min-width: 0; }
-.arrange-sheet .today-command-patient-conditions { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.arrange-sheet .today-command-patient:not(.is-new) .today-command-patient-conditions { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 
 .arrange-sheet .secondary,
 .arrange-sheet .primary,
@@ -36,7 +61,7 @@
 
 .arrange-sheet .primary {
   color: white;
-  font-size: 18px;
+  font-size: 17px;
   min-height: 50px;
 }
 
@@ -83,7 +108,22 @@
 }
 
 .arrange-quick { margin-bottom: 4px; align-items: stretch; }
-.arrange-quick .secondary { font-weight: 700; }
+.arrange-quick .secondary { font-weight: 500; box-shadow: none; color: var(--action); background: var(--accent-bg); }
+.arrange-sheet .today-command-form, .arrange-sheet .arrange-new { gap: 14px; }
+.arrange-sheet .arrange-new .arrange-options { margin-bottom: 12px; }
+.arrange-sheet .arrange-edit {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 0;
+  min-height: 44px;
+  color: var(--ink-2);
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.arrange-edit[aria-expanded="true"] svg { transform: rotate(180deg); }
+.arrange-edit + .arrange-block { border: none; padding-top: 0; }
 .arrange-last-plan {
   max-height: 4.5em;
   margin: 0;
